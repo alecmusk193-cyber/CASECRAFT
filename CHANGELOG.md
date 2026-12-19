@@ -2,6 +2,104 @@
 
 All notable changes to CASECRAFT. Newest first.
 
+## v3.1 — Final polish before Stage 3 (2026-12-19)
+Date: 19 Dec 2026. The artifact is at https://claude.ai/artifact/CzG1hVmuBVqnPTCcw8wQ1q (version 1797655781-49df). Source: `index.html` at the repository root. This is a focused correction pass on top of v3 (below). No features were removed, and Stage 3 has not been started.
+
+### 1. New-player state, onboarding and demo mode
+- **A clean first-time state.** A new player starts as a Business Intern: Level 1, 0 / 300 XP, no name, and the Data Lab locked until Level 2. The old default (Level 2, 340 XP) is no longer what a new player sees.
+- **Onboarding** (one screen, about 2 minutes) appears when a new player clicks Start. It has three parts:
+  1. Optional name and language choice.
+  2. How progress works: XP is paid once, promotion needs competency evidence, and competencies are learning indicators.
+  3. The first assignment, Mission 001 Stage 1, with "Start first assignment" or "Explore the Career World first".
+- **Next-step card on the Career World.** It shows the single most useful next action:
+  - Start or resume Stage 1;
+  - then Stage 2;
+  - then today's daily drill;
+  - then this week's challenge;
+  - then "You're up to date".
+- **Names can be edited** in the Performance Profile.
+- **Locked buildings** now open a panel explaining when they unlock, instead of doing nothing. Daily drills inside them stay open. The label now reads "Unlocks at Level 2".
+- **Demo mode** is separate from real progress:
+  - It opens from the welcome screen, onboarding or the profile ("View demo profile").
+  - It loads the sample Level 2 player with grey demo baselines and sample activity, all labelled as demo.
+  - It is stored under its own key (`casecraft_demo_v1`). Anything done in demo mode is written only there.
+  - A banner offers Reset demo and Exit demo. Exiting restores the real player exactly as before.
+  - The mode lasts only for the current browser tab, so a normal visit always opens the real profile.
+- **Demo-only data is hidden for real players:**
+  - the three sample "Recently completed" entries;
+  - the "Completed" status on the Intro to Frameworks preview;
+  - the demo competency baselines.
+  "Recently completed" now lists real missions and drills with the XP credited.
+
+### 2. Stage 1 live updates
+- The two Teams updates now arrive at about **3:00 and 6:00 of working time**. They used to arrive at 15 and 35 seconds.
+- Working time counts only while the Stage 1 screen is open and the tab is visible, so leaving for an hour does not deliver both updates at once. A "Working time 03:01 / ~10:00" clock is shown.
+- Delivered updates are stored in `stage1.updates`. Each arrives once, with a short notice and a "New" tag. After a refresh or after navigating away and back, the update stays in the feed and is not announced again.
+- The feed now explains that colleagues may follow up, that new information can change what matters most, and that the player can re-rank before submitting.
+- Assessment logic and scoring are unchanged. The ideal ranking still scores 100.
+- Older saves are migrated:
+  - A submitted Stage 1 keeps both updates visible in review.
+  - An in-progress Stage 1 keeps any update it had already shown and never re-delivers it.
+
+### 3. Competency evidence
+- **Real evidence only.** Promotion gates, strengths and areas to develop, recommendations and advanced-mission locks read only real evidence entries. Tests confirm that demo baselines leave the gate counts at 0.
+- **Recommendations** no longer use demo baselines. A measured weakness comes first, then areas not yet assessed.
+- **No duplicates.** There is one entry per activity and competency, taken from the first scored attempt. Replays and resubmits add nothing.
+- **Validated entries.** Each entry records its kind (mission or drill). Unknown competencies or invalid values are rejected.
+- **Extensible.** Mission evidence is defined in one data table, `EVIDENCE_RULES`. Adding a future stage means adding one entry: when its result is final, and how each competency is derived from it. Drills already map competencies per question.
+- **Labelling.** Areas with no evidence show "Not assessed yet" instead of a number. The disclaimer says the values are learning indicators and that unassessed areas never count toward promotion. Demo mode has its own disclaimer.
+
+### 4. Save safety
+- The storage key is unchanged (`casecraft_state_v1`), and no existing field was renamed or reset.
+- Saves made before this version are treated as returning players. They skip onboarding, and the welcome screen offers "Continue your journey".
+- A save that cannot be read is now copied to `casecraft_state_v1_unreadable_backup` before a fresh start, instead of being silently overwritten.
+- Note: players who started on the old default keep their stored name and their Level 2 / 340 XP. These can't be told apart from real progress, so they are preserved. The name can be changed in the profile.
+
+### Regression results
+- **V3 regression suite (`test2.js`), run as a returning player whose save came from the old default: 72/72 passed.** It covers:
+  - Stage 1 XP paid once;
+  - Stage 2 calculations, scoring, refresh and timer;
+  - per-field worked solutions;
+  - the completed-stage review;
+  - Learning Mode;
+  - the XP cap (480 + 80 → +20);
+  - drills, goals and achievements;
+  - EN/VI;
+  - mobile at 375px;
+  - a pre-Stage-2 save and a v1 Stage 2 save (451 XP and a score of 15.25 kept, no double pay).
+- **New V3.1 suite (`test3.js`): 49/49 passed, with no page errors.** It covers:
+  - **New player:** clean state, onboarding (EN/VI, name kept across a language switch), next-step card, locked-building panel, a profile with no demo data and 7 × "Not assessed yet", name edit, no pre-completed missions.
+  - **Stage 1 timing:**
+    - no update at start or after an hour away;
+    - update 1 at about 3:00 with a notice;
+    - after a refresh it is kept but not re-announced, and working time persists;
+    - update 2 at about 6:00;
+    - navigating away and back causes no duplicates (`["u1","u2"]`);
+    - the ideal ranking scores 100 with +40 XP.
+  - **Evidence:** 2 real entries from Stage 1; a replay adds no evidence or XP; gates count real evidence only; the rules table is present.
+  - **Demo:**
+    - the banner and the sample profile appear;
+    - baselines are visible but give 0 toward the gates;
+    - a demo drill writes only to the demo store;
+    - a refresh stays in demo, while a new tab opens the real profile;
+    - reset clears demo activity, and exit restores the real player unchanged.
+  - **Returning players:**
+    - they skip onboarding;
+    - a player with Stage 1 done gets Stage 2 as the next step, and the welcome screen says "Continue";
+    - a player at the XP cap is credited +0 with the cap explained and sees the promotion requirements;
+    - an unreadable save is backed up.
+  - **Mobile and VI:** onboarding, the world with the next-step card, the demo bar and the Stage 1 feed all fit at 375px. The VI profile shows "Chưa được đánh giá".
+- The written-answer scoring was not touched in this pass, so the V3 battery results still apply.
+
+### Remaining known limitations
+- Written answers are scored by transparent rules, not AI.
+- There are 6 daily drills and 2 weekly cases on rotation, so repeats come within about two weeks.
+- Advanced missions and Stages 3 to 5 are previews.
+- Progress lives in this browser's localStorage only. Demo mode depends on sessionStorage. If the browser blocks it, demo still works but ends on refresh.
+- Working time in Stage 1 pauses when the tab is hidden, so a player who keeps the tab open but idle still advances the clock.
+- XP above the rank cap is not banked.
+- The demo profile's sample player is named Alex, matching the repository rename.
+
 ## v3 (repository release) — 2026-12-19
 
 - Default demo player name changed to a neutral "Alex" for the repository. Existing saves keep the name stored in `localStorage`. No other app changes.

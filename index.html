@@ -1882,6 +1882,7 @@ Object.assign(I18N.vi, {
 
 /* ============================= Career system — data ============================= */
 const COMPS = ["comp_structure","comp_quant","comp_acumen","comp_strategy","comp_decision","comp_comm","comp_lead"];
+/* Demo baselines are display-only and appear only in demo mode. They never enter evidence, gates or recommendations. */
 const DEMO_BASE = { comp_structure:62, comp_quant:48, comp_acumen:70, comp_strategy:55, comp_decision:66, comp_comm:58 };
 const XP_CAPS = { 1:300, 2:500, 3:700, 4:900, 5:1100, 6:1300, 7:1500, 8:1500 };
 /* Promotion from level N needs: XP at the level cap + competencies with real evidence at these bands */
@@ -1970,35 +1971,44 @@ function thisWeeksCase(){ return WEEKLY_IDS[Math.floor(dayNumber(weekKey())/7) %
 function fmtDate(s){ if(!s) return ""; const d = parseLocal(s); return d.toLocaleDateString(state.lang==="vi"?"vi-VN":"en-GB", {day:"numeric", month:"short"}); }
 
 /* ---------- competencies ---------- */
+/* Real evidence only: entries written by addEvidence from completed, scored activities. */
+function realEvidence(){ return career().evidence.filter(e=>!e.demo && COMPS.includes(e.c)); }
 function compStats(c){
-  const ev = career().evidence.filter(e=>e.c===c);
+  const ev = realEvidence().filter(e=>e.c===c);
   const recent = ev.slice(-5);
   const value = recent.length ? Math.round(recent.reduce((a,e)=>a+e.v,0)/recent.length) : null;
   let trend = 0;
   if(ev.length>=2){ const last = ev[ev.length-1].v, before = ev.slice(-6,-1); const avg = before.reduce((a,e)=>a+e.v,0)/before.length; trend = last-avg; }
-  return { c, value, n:ev.length, trend, history:ev.slice(-8), demo: value==null ? (DEMO_BASE[c] ?? null) : null };
+  return { c, value, n:ev.length, trend, history:ev.slice(-8), demo: (value==null && isDemo()) ? (DEMO_BASE[c] ?? null) : null };
 }
 function bandKey(v){ if(v==null) return "lvl_none"; return BANDS.find(b=>v>=b[0])[1]; }
-function addEvidence(src, comp, v){
+/* One entry per (activity, competency), written once from the first scored attempt. Replays never add evidence. */
+function addEvidence(src, comp, v, kind){
   const c = career();
+  if(!COMPS.includes(comp) || v==null || !isFinite(v)) return false;
   if(c.evidence.some(e=>e.k===src && e.c===comp)) return false;
-  c.evidence.push({ k:src, c:comp, v:Math.max(0, Math.min(100, Math.round(v))), at:localDate() });
+  c.evidence.push({ k:src, c:comp, v:Math.max(0, Math.min(100, Math.round(v))), at:localDate(), kind:kind||"mission" });
   return true;
 }
-function recordStage1Evidence(){
-  if(!state.stage1.submitted) return;
-  const v = state.stage1.firstScore ?? state.stage1.score;
-  addEvidence("m1s1", "comp_decision", v); addEvidence("m1s1", "comp_structure", v);
+/* Evidence rules for full missions. To add a future stage, add one entry here: `ready` says when its scored
+   result is final, and each competency maps to a 0-100 value derived from that result. Nothing else changes. */
+const EVIDENCE_RULES = {
+  m1s1: { kind:"mission", ready:()=>state.stage1.submitted, comps:{
+    comp_decision: ()=>state.stage1.firstScore ?? state.stage1.score,
+    comp_structure: ()=>state.stage1.firstScore ?? state.stage1.score } },
+  m1s2: { kind:"mission", ready:()=>state.stage2.completed || state.stage2.insightSubmitted, comps:{
+    comp_quant:     ()=>(state.stage2.score || s2Total()).num*10,
+    comp_acumen:    ()=>{ const b = s2InterpResults().b; return (b.b1+b.b2+b.b3)/3*100; },
+    comp_strategy:  ()=>{ const b = s2InterpResults().b; return (b.b4+b.b5)/2*100; },
+    comp_structure: ()=>(state.stage2.score || s2Total()).reason/3*100,
+    comp_comm:      ()=>(state.stage2.score || s2Total()).exec/2*100 } },
+};
+function recordEvidence(src){
+  const r = EVIDENCE_RULES[src]; if(!r || !r.ready()) return 0;
+  return Object.entries(r.comps).filter(([comp, fn])=>addEvidence(src, comp, fn(), r.kind)).length;
 }
-function recordStage2Evidence(){
-  const st = state.stage2; if(!st.completed && !st.insightSubmitted) return;
-  const sc = st.score || s2Total(), i = s2InterpResults();
-  addEvidence("m1s2", "comp_quant", sc.num*10);
-  addEvidence("m1s2", "comp_acumen", (i.b.b1+i.b.b2+i.b.b3)/3*100);
-  addEvidence("m1s2", "comp_strategy", (i.b.b4+i.b.b5)/2*100);
-  addEvidence("m1s2", "comp_structure", sc.reason/3*100);
-  addEvidence("m1s2", "comp_comm", sc.exec/2*100);
-}
+function recordStage1Evidence(){ return recordEvidence("m1s1"); }
+function recordStage2Evidence(){ return recordEvidence("m1s2"); }
 
 /* ---------- XP & promotion ---------- */
 function gateStatus(level){
@@ -2118,7 +2128,8 @@ function achievementStrip(src){
 
 /* ---------- recommendations & reflection ---------- */
 function weakestComp(){
-  const list = COMPS.map(compStats).map(s=>({c:s.c, v: s.value!=null ? s.value : (s.demo!=null ? s.demo+1 : 40)}));
+  // Unassessed areas rank just below "Developing", so a measured weakness comes first, then gaps in evidence.
+  const list = COMPS.map(compStats).map(s=>({c:s.c, v: s.value!=null ? s.value : 49}));
   return list.sort((a,b)=>a.v-b.v)[0].c;
 }
 function recommendDrill(comp){
@@ -2224,7 +2235,7 @@ function compRow(s){
       <span class="cc-lvl ${bandKey(s.value)}">${t(bandKey(s.value))}</span></div>
     <div class="cc-comp-bar"><span style="width:${v||0}%"></span>${[50,70,85].map(x=>`<i style="left:${x}%"></i>`).join("")}</div>
     <div class="cc-comp-meta">
-      <span>${s.value!=null ? s.value : (s.demo!=null ? s.demo+" · "+t('comp_demo') : "—")}</span>
+      <span>${s.value!=null ? s.value : (s.demo!=null ? s.demo+" · "+t('comp_demo') : t('comp_unassessed'))}</span>
       ${s.n?`<span>${tf('comp_evidence',{n:s.n})}</span>`:""}
       ${trendKey?`<span class="cc-trend ${trendKey}">${s.trend>3?"▲":s.trend<-3?"▼":"■"} ${t(trendKey)}</span>`:""}
       ${s.history.length>1?`<span class="cc-spark" aria-hidden="true">${s.history.map(h=>`<i style="height:${Math.max(8,h.v)}%"></i>`).join("")}</span>`:""}
@@ -2300,9 +2311,10 @@ function viewProfile(){
       <h2 class="section-title">${t('prof_title')}</h2>
       <div class="dash-grid cc-dash">
         <section class="card player-card cc-player">
-          <div class="player-avatar">${esc(state.player.name.slice(0,1).toUpperCase())}</div>
+          <div class="player-avatar">${esc(playerName().slice(0,1).toUpperCase())}</div>
           <div class="cc-player-main">
-            <h3>${esc(state.player.name)} ${rankChip()}</h3>
+            ${ccEditName ? `<div class="cc-name-edit"><input id="ccNameInput" class="cc-text-input" maxlength="24" value="${esc(state.player.name||"")}" placeholder="${t('ob_name_ph')}" aria-label="${t('ob_name')}"><button class="btn btn-primary btn-sm" id="ccNameSave">${t('ob_save')}</button></div>`
+              : `<h3>${esc(playerName())} ${rankChip()} ${isDemo()?"":`<button class="btn btn-text btn-sm cc-mini" id="ccNameEdit">${t('ob_edit_name')}</button>`}</h3>`}
             <p class="muted">${t('level')} ${state.player.level} · ${state.player.xp} / ${state.player.xpToNext} ${t('xp')}</p>
             <span class="xp-bar wide"><span class="xp-bar-fill" style="width:${pct}%"></span></span>
             <p class="s2-note">${t('rank_note')}</p>
@@ -2318,7 +2330,7 @@ function viewProfile(){
         <section class="card">
           <h3>${t('competencies')}</h3>
           <div class="cc-comps">${stats.map(compRow).join("")}</div>
-          <p class="s2-note">${t('comp_disclaimer')}</p>
+          <p class="s2-note">${t(isDemo() ? 'comp_disclaimer_demo' : 'comp_disclaimer')}</p>
         </section>
 
         <section class="card">
@@ -2341,12 +2353,8 @@ function viewProfile(){
         <section class="card">
           <h3>${t('prof_evidence')}</h3>
           ${evLog.length ? `<ul class="cc-evlog">${evLog.map(e=>`<li><span>${esc(srcLabel(e.k))}</span><span>${t(e.c)}</span><b>${e.v}</b><em>${fmtDate(e.at)}</em></li>`).join("")}</ul>` : `<p class="muted">${t('prof_none')}</p>`}
-          <h3 class="cc-h3">${t('recentActivity')} <span class="badge badge-demo">${t('demoDataBadge')}</span></h3>
-          <ul class="activity-list">
-            ${state.stage2.completed ? `<li>${tf('activity_s2',{score:fmtNum(state.stage2.score.total)})}</li>` : ""}
-            ${state.stage1.submitted ? `<li>${tf('activity_s1',{score:state.stage1.score})}</li>` : ""}
-            <li>${t('activity1')}</li><li>${t('activity2')}</li><li>${t('activity3')}</li>
-          </ul>
+          <h3 class="cc-h3">${t('recentActivity')}</h3>
+          ${recentActivityHTML()}
         </section>
 
         <section class="card">
@@ -2358,6 +2366,7 @@ function viewProfile(){
           <h3>${t('prof_achievements')}</h3>
           <div class="cc-ach-grid">${ACHIEVEMENTS.map(a=>achievementCard(a.id)).join("")}</div>
         </section>
+        ${isDemo() ? "" : `<section class="card cc-span cc-demo-offer"><div><strong>${t('demo_offer_title')}</strong><p class="muted">${t('demo_offer_sub')}</p></div><button class="btn btn-secondary btn-sm" data-demo-enter>${t('demo_enter')}</button></section>`}
       </div>
     </main>
   </div>`;
@@ -2447,7 +2456,7 @@ function finishDrill(){
     Object.entries(byComp).forEach(([comp, arr])=>{
       const before = compStats(comp).value, v = arr.reduce((a,x)=>a+x,0)/arr.length;
       if(before!=null && v>before+0.5) improve = 5;
-      addEvidence(d.id, comp, v);
+      addEvidence(d.id, comp, v, "drill");
     });
     if(improve) c.improvements = (c.improvements||0)+1;
   }
@@ -2488,8 +2497,10 @@ function advStatus(m){
   const reqText = [tf('req_comp',{comp:t(r.comp), lvl:t(lvlKey)})].concat(r.level?[tf('req_rank',{rank:t('rank_'+r.level)})]:[]).join(" · ");
   return { ok, reqText };
 }
+/* The original "Completed" status on the Frameworks preview was sample data: it shows only in demo mode. */
+function missionsForPlayer(){ return MISSIONS.map(m=>(m.status==="done" && !isDemo()) ? Object.assign({}, m, {status:"available"}) : m); }
 function missionList(){
-  return MISSIONS.concat(ADV_MISSIONS.map(m=>{ const s = advStatus(m); return Object.assign({}, m, { status: s.ok?"available":"locked", reqText:s.reqText }); }));
+  return missionsForPlayer().concat(ADV_MISSIONS.map(m=>{ const s = advStatus(m); return Object.assign({}, m, { status: s.ok?"available":"locked", reqText:s.reqText }); }));
 }
 function buildingItems(locId){
   const b = BUILDINGS[locId]; let done = 0, total = 0;
@@ -2512,7 +2523,7 @@ function buildingItems(locId){
                : `<span class="cc-tag">${state.stage2.completed?t('s3_unlocked')+" · ":""}${t('it_preview')}</span>`}</li>`;
     }
     if(it.t==="mission"){
-      const m = MISSIONS.find(x=>x.id===it.id);
+      const m = missionsForPlayer().find(x=>x.id===it.id);
       return `<li><div><strong>${t(m.nameKey)}</strong><span>${diffLabel(m.difficulty)} · ${m.mins} ${t('mins')}</span></div><span class="cc-tag">${m.status==="done"?t('status_done'):t('it_preview')}</span></li>`;
     }
     if(it.t==="adv"){
@@ -2533,6 +2544,7 @@ function buildingPanel(){
         <div class="cc-bld-prog"><div class="cc-goal-bar"><span style="width:${it.total?it.done/it.total*100:0}%"></span></div><span>${tf('bld_progress',{done:it.done,total:it.total})}</span></div></div>
       <button class="icon-btn cc-x" id="ccBldClose" aria-label="${t('bld_close')}">✕</button>
     </div>
+    ${state.unlockedLevel < loc.unlockLevel ? `<p class="cc-lock-note">🔒 ${tf('bld_locked',{rank:t('rank_'+loc.unlockLevel)})}</p>` : ""}
     <ul class="cc-bld-list">${it.rows.join("")}</ul>
     <div class="cc-bld-foot">
       <span class="cc-ms ${ms?'done':''}">${ms?"◆":"◇"} ${t('bld_milestone')}: ${t(b.ms)}</span>
@@ -2606,27 +2618,47 @@ function migrateCareer(s){   // runs once after `state` is assigned; helpers rea
 
 /* ============================= Stage 1 immersion ============================= */
 const S1_META = { cfo:{ch:"mail",time:"08:41"}, sales:{ch:"chat",time:"08:55"}, hr:{ch:"chat",time:"08:20"}, ops:{ch:"mail",time:"08:48"}, mktg:{ch:"mail",time:"07:58"} };
-/* Live updates add context only; they don't change the scenario or the ideal ranking. */
-const S1_UPDATES = [ {at:15, from:"s1_upd1_from", text:"s1_upd1"}, {at:35, from:"s1_upd2_from", text:"s1_upd2"} ];
-function s1Delivered(){
-  const s1 = state.stage1; if(s1.submitted) return S1_UPDATES.length;
-  if(!s1.startedAt) return 0;
-  const sec = (Date.now()-s1.startedAt)/1000; return S1_UPDATES.filter(u=>sec>=u.at).length;
+/* Live updates add context only; they don't change the scenario or the ideal ranking.
+   `at` is seconds of active working time on the Stage 1 screen (paused while the tab is hidden or the player is elsewhere).
+   Delivered ids are stored in stage1.updates, so each update appears once, survives refresh and never repeats. */
+const S1_UPDATES = [ {id:"u1", at:180, from:"s1_upd1_from", text:"s1_upd1"}, {id:"u2", at:360, from:"s1_upd2_from", text:"s1_upd2"} ];
+function s1Seen(){ const s1 = state.stage1; if(!Array.isArray(s1.updates)) s1.updates = []; return s1.updates; }
+function s1Delivered(){ const seen = s1Seen(); return S1_UPDATES.filter(u=>seen.includes(u.id)); }
+function fmtClock(ms){ const s = Math.floor((ms||0)/1000); return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0"); }
+function s1Feed(freshId){
+  const list = s1Delivered(), s1 = state.stage1;
+  return `<div class="cc-feed" id="s1Feed" aria-live="polite">
+    <div class="cc-feed-head"><span class="s2-kicker">${t('s1_live')}</span>${s1.submitted ? "" : `<span class="cc-feed-clock">${t('s1_clock')} <b id="s1Clock">${fmtClock(s1.activeMs)}</b> / ~10:00</span>`}</div>
+    <p class="cc-feed-note">${t('s1_live_note')}</p>
+    ${list.length ? list.map(u=>`<div class="cc-feed-msg ${u.id===freshId?'is-new':''}">${u.id===freshId?`<span class="cc-new">${t('s1_new')}</span>`:""}<strong>${t(u.from)}</strong><p>${t(u.text)}</p></div>`).join("")
+      : `<p class="muted">${s1.submitted ? t('s1_live_none') : t('s1_live_wait')}</p>`}</div>`;
 }
-function s1Feed(){
-  const n = s1Delivered();
-  return `<div class="cc-feed" id="s1Feed" aria-live="polite"><span class="s2-kicker">${t('s1_live')}</span>
-    ${n ? S1_UPDATES.slice(0,n).map(u=>`<div class="cc-feed-msg"><strong>${t(u.from)}</strong><p>${t(u.text)}</p></div>`).join("") : `<p class="muted">${t('s1_live_wait')}</p>`}</div>`;
+function s1Toast(u){
+  document.querySelectorAll(".cc-toast").forEach(x=>x.remove());
+  const el = document.createElement("div");
+  el.className = "cc-toast"; el.setAttribute("role","status");
+  el.innerHTML = `<strong>${t(u.from)}</strong><span>${t('s1_toast')}</span>`;
+  document.body.appendChild(el);
+  setTimeout(()=>el.classList.add("out"), 6500); setTimeout(()=>el.remove(), 7200);
 }
 function wireStage1Immersion(){
   const s1 = state.stage1;
+  s1Seen();
   if(!s1.startedAt && !s1.submitted){ s1.startedAt = Date.now(); saveState(); }
-  let shown = s1Delivered();
-  if(shown < S1_UPDATES.length){
+  if(!s1.submitted){
+    let last = Date.now(), sinceSave = 0;
     window.__ccTick = setInterval(()=>{
-      const n = s1Delivered();
-      if(n!==shown){ shown = n; const f = document.getElementById("s1Feed"); if(f){ f.outerHTML = s1Feed(); playTone("tick"); } }
-      if(n>=S1_UPDATES.length){ clearInterval(window.__ccTick); window.__ccTick = null; }
+      const now = Date.now(), dt = now - last; last = now;
+      if(document.hidden || dt > 5000) return;          // count only active working time
+      s1.activeMs = (s1.activeMs||0) + dt; sinceSave += dt;
+      const clk = document.getElementById("s1Clock"); if(clk) clk.textContent = fmtClock(s1.activeMs);
+      const due = S1_UPDATES.filter(u=>!s1.updates.includes(u.id) && s1.activeMs >= u.at*1000);
+      if(due.length){
+        due.forEach(u=>s1.updates.push(u.id)); saveState(); sinceSave = 0;
+        const f = document.getElementById("s1Feed"), u = due[due.length-1];
+        if(f) f.outerHTML = s1Feed(u.id);
+        s1Toast(u); playTone("tick");
+      } else if(sinceSave >= 5000){ saveState(); sinceSave = 0; }
     }, 1000);
   }
   app.querySelectorAll("[data-open-msg]").forEach(b=>b.addEventListener("click", e=>{
@@ -2635,18 +2667,229 @@ function wireStage1Immersion(){
     s1.opened = s1.opened||{}; s1.opened[id] = !s1.opened[id]; saveState(); render();
   }));
 }
+/* Older saves timed updates by wall clock (15s / 35s). Keep whatever they already showed; never re-deliver. */
+function migrateStage1Updates(s1){
+  if(Array.isArray(s1.updates)) return;
+  if(s1.submitted) s1.updates = S1_UPDATES.map(u=>u.id);
+  else if(s1.startedAt){ const sec = (Date.now()-s1.startedAt)/1000; s1.updates = [15,35].filter(x=>sec>=x).map((x,i)=>S1_UPDATES[i].id); }
+  else s1.updates = [];
+  if(s1.activeMs==null){ const n = s1.updates.length; s1.activeMs = (!s1.submitted && n) ? S1_UPDATES[n-1].at*1000 : 0; }
+}
 function soundIcon(on){
   return `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>${on
     ? '<path d="M16 8.5a4.5 4.5 0 0 1 0 7M18.5 6a8 8 0 0 1 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>'
     : '<path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'}</svg>`;
 }
 
+/* ============================= V3.1 strings ============================= */
+Object.assign(I18N.en, {
+  player_default:"Trainee",
+  welcome_continue:"Continue your journey",
+  ob_kicker:"Onboarding · about 2 minutes", ob_title:"Welcome to Meridian Group",
+  ob_sub:"You're joining the Management Trainee programme. Here's how CASECRAFT works before your first assignment.",
+  ob_s1:"Set up your profile", ob_name:"What should colleagues call you? (optional)", ob_name_ph:"Your first name",
+  ob_lang:"Language", ob_save:"Save", ob_edit_name:"Edit name",
+  ob_s2:"How your progress works",
+  ob_how1:"Missions are realistic workplace situations: emails, data packs and decisions, scored against transparent criteria.",
+  ob_how2:"You start as a Business Intern. XP fills each level, but promotion also needs evidence in your competencies, so time alone won't promote you.",
+  ob_how3:"XP for an activity is paid once. Replays and reviews are free practice and don't change your record.",
+  ob_how4:"Competency levels are learning indicators from your completed simulations, not an objective assessment of ability.",
+  ob_s3:"Your first assignment",
+  ob_first_title:"The First 90 Days · Stage 1: In-Tray Exercise",
+  ob_first_meta:"Assessment Arena · about 10 minutes · Decision-Making, Structured Problem Solving",
+  ob_first_desc:"Five messages land on your first morning. Rank them by urgency and explain your reasoning. New information may arrive while you work.",
+  ob_start:"Start first assignment", ob_world:"Explore the Career World first",
+  ob_demo_hint:"Presenting CASECRAFT to someone? Use the demo profile. It's stored separately and never mixes with your progress.",
+  demo_enter:"View demo profile", demo_bar_title:"Demo mode.", demo_bar:"Sample profile for demonstrations. Your own progress is stored separately and isn't affected.",
+  demo_exit:"Exit demo", demo_reset:"Reset demo",
+  demo_offer_title:"Demo profile", demo_offer_sub:"Open a sample Level 2 profile for presentations. It's stored separately from your progress.",
+  comp_unassessed:"Not assessed yet",
+  comp_disclaimer:"These are learning indicators: the average of your most recent results in each area from completed simulations. They aren't an objective measure of ability. Areas you haven't practised yet show \"Not assessed yet\" and never count toward promotion.",
+  comp_disclaimer_demo:"Demo mode: grey values are sample baselines for presentation only. They never count toward promotion. Values from activities you complete here replace them.",
+  bld_locked:"This building opens fully at {rank} (Level 2). Its practice drills are already open to everyone.",
+  act_none:"Nothing yet. Your completed missions and drills will appear here.",
+  act_drill:"{title} · {score}%", act_practice:"practice",
+  next_kicker:"Your next step",
+  next_s1:"Start Mission 001: The First 90 Days", next_s1_resume:"Resume Mission 001 · Stage 1",
+  next_s1_meta:"Stage 1 In-Tray Exercise · Assessment Arena · about 10 minutes",
+  next_s2:"Continue to Stage 2: Quantitative & Business Analysis", next_s2_resume:"Resume Stage 2: Quantitative & Business Analysis",
+  next_s2_meta:"Data room, calculations and a 60-second executive insight · about 10 minutes",
+  next_daily:"Today's daily mission: {title}", next_weekly:"This week's challenge: {title}",
+  next_done:"You're up to date", next_done_meta:"Mission 001 Stages 1–2, today's drill and this week's challenge are done. Stage 3 arrives in the next iteration.",
+  next_go:"Go",
+  s1_clock:"Working time", s1_new:"New",
+  s1_live_note:"Colleagues may follow up while you work, as they would on a real morning. New information can change what matters most, so check whether your ranking still holds. You can re-rank at any time before you submit.",
+  s1_live_wait:"No new messages yet.", s1_live_none:"No follow-ups arrived before you submitted.",
+  s1_toast:"sent new information. It may change your priorities.",
+  lock_hint:"Locked", locked:"Unlocks at Level",
+});
+Object.assign(I18N.vi, {
+  player_default:"Học viên",
+  welcome_continue:"Tiếp tục hành trình",
+  ob_kicker:"Định hướng · khoảng 2 phút", ob_title:"Chào mừng đến Meridian Group",
+  ob_sub:"Bạn đang tham gia chương trình Quản trị viên tập sự. Đây là cách CASECRAFT vận hành trước nhiệm vụ đầu tiên.",
+  ob_s1:"Thiết lập hồ sơ", ob_name:"Đồng nghiệp nên gọi bạn là gì? (không bắt buộc)", ob_name_ph:"Tên của bạn",
+  ob_lang:"Ngôn ngữ", ob_save:"Lưu", ob_edit_name:"Sửa tên",
+  ob_s2:"Cách tiến trình của bạn được ghi nhận",
+  ob_how1:"Nhiệm vụ là các tình huống công sở thực tế: email, bộ dữ liệu và quyết định, được chấm theo tiêu chí minh bạch.",
+  ob_how2:"Bạn bắt đầu là Thực tập sinh kinh doanh. XP lấp đầy từng cấp, nhưng thăng cấp còn cần bằng chứng về năng lực, nên chỉ dành thời gian thôi thì chưa đủ.",
+  ob_how3:"XP cho mỗi hoạt động chỉ được trao một lần. Làm lại và xem lại là luyện tập miễn phí, không thay đổi hồ sơ của bạn.",
+  ob_how4:"Mức năng lực là chỉ báo học tập từ các mô phỏng đã hoàn thành, không phải đánh giá khách quan về khả năng.",
+  ob_s3:"Nhiệm vụ đầu tiên",
+  ob_first_title:"90 Ngày Đầu Tiên · Giai đoạn 1: Bài tập hộp thư",
+  ob_first_meta:"Đấu trường Đánh giá · khoảng 10 phút · Ra quyết định, Giải quyết vấn đề có cấu trúc",
+  ob_first_desc:"Năm tin nhắn đến trong buổi sáng đầu tiên. Xếp hạng theo mức khẩn cấp và giải thích lập luận. Thông tin mới có thể đến trong lúc bạn làm.",
+  ob_start:"Bắt đầu nhiệm vụ đầu tiên", ob_world:"Khám phá Thế giới Sự nghiệp trước",
+  ob_demo_hint:"Đang giới thiệu CASECRAFT cho người khác? Hãy dùng hồ sơ minh họa. Nó được lưu riêng và không lẫn với tiến trình của bạn.",
+  demo_enter:"Xem hồ sơ minh họa", demo_bar_title:"Chế độ minh họa.", demo_bar:"Hồ sơ mẫu để trình bày. Tiến trình của bạn được lưu riêng và không bị ảnh hưởng.",
+  demo_exit:"Thoát minh họa", demo_reset:"Đặt lại minh họa",
+  demo_offer_title:"Hồ sơ minh họa", demo_offer_sub:"Mở một hồ sơ mẫu Cấp 2 để trình bày. Nó được lưu riêng khỏi tiến trình của bạn.",
+  comp_unassessed:"Chưa được đánh giá",
+  comp_disclaimer:"Đây là chỉ báo học tập: trung bình các kết quả gần nhất của bạn ở từng lĩnh vực từ các mô phỏng đã hoàn thành. Chúng không phải thước đo khách quan về năng lực. Lĩnh vực chưa luyện tập hiển thị \"Chưa được đánh giá\" và không bao giờ được tính cho thăng cấp.",
+  comp_disclaimer_demo:"Chế độ minh họa: các giá trị màu xám là mức mẫu chỉ để trình bày. Chúng không bao giờ được tính cho thăng cấp. Kết quả từ hoạt động bạn hoàn thành ở đây sẽ thay thế chúng.",
+  bld_locked:"Tòa nhà này mở đầy đủ ở cấp {rank} (Cấp 2). Các bài luyện tập ở đây đã mở cho mọi người.",
+  act_none:"Chưa có gì. Các nhiệm vụ và bài luyện tập bạn hoàn thành sẽ hiện ở đây.",
+  act_drill:"{title} · {score}%", act_practice:"luyện tập",
+  next_kicker:"Bước tiếp theo",
+  next_s1:"Bắt đầu Nhiệm vụ 001: 90 Ngày Đầu Tiên", next_s1_resume:"Tiếp tục Nhiệm vụ 001 · Giai đoạn 1",
+  next_s1_meta:"Giai đoạn 1 Bài tập hộp thư · Đấu trường Đánh giá · khoảng 10 phút",
+  next_s2:"Tiếp tục Giai đoạn 2: Phân tích định lượng & kinh doanh", next_s2_resume:"Tiếp tục làm Giai đoạn 2: Phân tích định lượng & kinh doanh",
+  next_s2_meta:"Phòng dữ liệu, tính toán và nhận định điều hành 60 giây · khoảng 10 phút",
+  next_daily:"Nhiệm vụ hôm nay: {title}", next_weekly:"Thử thách tuần này: {title}",
+  next_done:"Bạn đã hoàn thành mọi việc hiện có", next_done_meta:"Giai đoạn 1–2 của Nhiệm vụ 001, bài hôm nay và thử thách tuần đã xong. Giai đoạn 3 sẽ có trong lần cập nhật tới.",
+  next_go:"Bắt đầu",
+  s1_clock:"Thời gian làm", s1_new:"Mới",
+  s1_live_note:"Đồng nghiệp có thể nhắn thêm trong lúc bạn làm, như một buổi sáng thực tế. Thông tin mới có thể thay đổi điều quan trọng nhất, vì vậy hãy kiểm tra xem thứ tự của bạn còn hợp lý không. Bạn có thể xếp lại bất cứ lúc nào trước khi nộp.",
+  s1_live_wait:"Chưa có tin nhắn mới.", s1_live_none:"Không có tin nhắn bổ sung nào trước khi bạn nộp.",
+  s1_toast:"vừa gửi thông tin mới. Điều này có thể thay đổi thứ tự ưu tiên của bạn.",
+  lock_hint:"Đã khóa",
+});
+
+/* ============================= V3.1 — player modes, onboarding, next step ============================= */
+/* Real progress lives in casecraft_state_v1 (unchanged). Demo mode uses its own key, so demonstrations never touch
+   a player's save. The mode is per browser tab (sessionStorage), so a normal visit always opens the real profile. */
+let __ccMode = (()=>{ try{ return sessionStorage.getItem("casecraft_mode")==="demo" ? "demo" : "real"; }catch(e){ return "real"; } })();
+function isDemo(){ return __ccMode==="demo"; }
+function storeKey(){ return isDemo() ? "casecraft_demo_v1" : "casecraft_state_v1"; }
+function setMode(m){ __ccMode = m; try{ if(m==="demo") sessionStorage.setItem("casecraft_mode","demo"); else sessionStorage.removeItem("casecraft_mode"); }catch(e){} }
+function demoState(){
+  const d = structuredClone(DEFAULT_STATE);
+  return Object.assign(d, { player:{ name:"Alex", level:2, xp:340, xpToNext:500 }, unlockedLevel:2, onboarded:true, view:"world" });
+}
+function switchMode(m, reset){
+  const lang = state.lang;
+  saveState(); setMode(m);
+  if(reset){ try{ localStorage.removeItem("casecraft_demo_v1"); }catch(e){} }
+  state = migrateState(loadState()); migrateCareer(state); migrateStage1Updates(state.stage1);
+  state.lang = lang; state.view = (m==="demo" || state.onboarded) ? "world" : "welcome";
+  ccOverlay = null; ccEditName = false; saveState(); render(); window.scrollTo(0,0);
+}
+function playerName(){ return (state.player.name||"").trim() || t('player_default'); }
+let ccEditName = false;
+
+function demoBanner(){
+  if(!isDemo()) return "";
+  return `<div class="cc-demo-bar" role="note"><span><b>${t('demo_bar_title')}</b> ${t('demo_bar')}</span>
+    <span class="cc-demo-actions"><button class="btn btn-text btn-sm" data-demo-reset>${t('demo_reset')}</button><button class="btn btn-secondary btn-sm" data-demo-exit>${t('demo_exit')}</button></span></div>`;
+}
+
+function recentActivityHTML(){
+  const c = career(), items = [];
+  const xpOf = src => { const x = c.xpLog.find(e=>e.src===src); return x ? x.credited : null; };
+  if(state.stage1.submitted){ const x = c.xpLog.find(e=>e.src==="m1s1"); items.push({ at:(x&&x.at)||"", txt:tf('activity_s1',{score:state.stage1.firstScore ?? state.stage1.score}), xp:xpOf("m1s1") }); }
+  if(state.stage2.completed && state.stage2.score){ const x = c.xpLog.find(e=>e.src==="m1s2"); items.push({ at:(x&&x.at)||"", txt:tf('activity_s2',{score:fmtNum(state.stage2.score.total)}), xp:xpOf("m1s2") }); }
+  Object.entries(c.attempts).forEach(([id, arr])=>{ const d = drillById(id); if(!d) return;
+    arr.forEach(a=>items.push({ at:a.at, txt:tf('act_drill',{title:t(d.titleKey), score:a.score}), xp:a.xp ? a.xp.credited : null, practice:!a.first })); });
+  items.sort((a,b)=>(b.at||"").localeCompare(a.at||""));
+  const rows = items.slice(0,5).map(i=>`<li>${esc(i.txt)}${i.xp?` · <b>+${i.xp} ${t('xp')}</b>`:""}${i.practice?` · <em>${t('act_practice')}</em>`:""}${i.at?` <span class="muted">${fmtDate(i.at)}</span>`:""}</li>`);
+  const demo = isDemo() ? [`<li>${t('activity1')} <span class="badge badge-demo">${t('demoDataBadge')}</span></li>`,`<li>${t('activity2')} <span class="badge badge-demo">${t('demoDataBadge')}</span></li>`,`<li>${t('activity3')} <span class="badge badge-demo">${t('demoDataBadge')}</span></li>`] : [];
+  const all = rows.concat(demo);
+  return all.length ? `<ul class="activity-list">${all.join("")}</ul>` : `<p class="muted">${t('act_none')}</p>`;
+}
+
+/* The single most useful next action for this player, shown on the Career World. */
+function nextStepCard(){
+  const s1 = state.stage1, s2 = state.stage2, c = career();
+  let title, meta, btn;
+  if(!s1.submitted){
+    title = t(s1.startedAt ? 'next_s1_resume' : 'next_s1'); meta = t('next_s1_meta');
+    btn = `<button class="btn btn-primary" data-next-briefing>${t('next_go')}</button>`;
+  } else if(!s2.completed){
+    title = t(s2.elapsed>0 || s2.view!=="data" ? 'next_s2_resume' : 'next_s2'); meta = t('next_s2_meta');
+    btn = `<button class="btn btn-primary" data-bld-stage="2">${t('next_go')}</button>`;
+  } else if(!c.xpLog.some(x=>x.src==="daily:"+localDate())){
+    const d = drillById(todaysDaily()); title = tf('next_daily',{title:t(d.titleKey)}); meta = t(d.comp)+" · ~5 "+t('mins');
+    btn = `<button class="btn btn-primary" data-open-drill="${d.id}">${t('next_go')}</button>`;
+  } else if(!c.xpLog.some(x=>x.src==="weekly:"+weekKey())){
+    const d = drillById(thisWeeksCase()); title = tf('next_weekly',{title:t(d.titleKey)}); meta = t('weekly_sub');
+    btn = `<button class="btn btn-primary" data-open-drill="${d.id}">${t('next_go')}</button>`;
+  } else { title = t('next_done'); meta = t('next_done_meta'); btn = `<button class="btn btn-secondary" data-nav="dashboard">${t('dash_title')}</button>`; }
+  return `<section class="cc-next" aria-label="${t('next_kicker')}">
+    <div><span class="s2-kicker">${t('next_kicker')}</span><strong>${title}</strong><p class="muted">${meta}</p></div>${btn}</section>`;
+}
+
+/* ---------- first-time onboarding ---------- */
+function viewOnboard(){
+  return `
+  <div class="screen">
+    ${topbar('onboard')}
+    <main class="container cc-onboard">
+      <span class="s2-kicker">${t('ob_kicker')}</span>
+      <h2 class="section-title">${t('ob_title')}</h2>
+      <p class="section-sub">${t('ob_sub')}</p>
+      <ol class="cc-ob-steps">
+        <li class="card"><span class="cc-ob-n">1</span><div>
+          <h3>${t('ob_s1')}</h3>
+          <label class="cc-ob-field"><span>${t('ob_name')}</span>
+            <input id="obName" class="cc-text-input" maxlength="24" autocomplete="nickname" placeholder="${t('ob_name_ph')}" value="${esc(state.player.name||"")}"></label>
+          <div class="cc-ob-field"><span>${t('ob_lang')}</span>
+            <div class="cc-ob-langs"><button class="filter-pill ${state.lang==='en'?'active':''}" data-ob-lang="en">English</button><button class="filter-pill ${state.lang==='vi'?'active':''}" data-ob-lang="vi">Tiếng Việt</button></div></div>
+        </div></li>
+        <li class="card"><span class="cc-ob-n">2</span><div>
+          <h3>${t('ob_s2')}</h3>
+          <ul class="cc-ob-how">${[1,2,3,4].map(n=>`<li>${t('ob_how'+n)}</li>`).join("")}</ul>
+        </div></li>
+        <li class="card cc-ob-first"><span class="cc-ob-n">3</span><div>
+          <h3>${t('ob_s3')}</h3>
+          <div class="cc-ob-mission"><div class="cc-ob-icon">${buildingSVG("arena")}</div>
+            <div><strong>${t('ob_first_title')}</strong><p class="muted">${t('ob_first_meta')}</p><p>${t('ob_first_desc')}</p></div></div>
+          <div class="cc-ob-actions"><button class="btn btn-primary btn-lg" id="obStart">${t('ob_start')}</button><button class="btn btn-secondary" id="obWorld">${t('ob_world')}</button></div>
+        </div></li>
+      </ol>
+      <p class="s2-note">${t('ob_demo_hint')} <button class="btn btn-text btn-sm" data-demo-enter>${t('demo_enter')}</button></p>
+    </main>
+  </div>`;
+}
+
+function wireV31(){
+  app.querySelectorAll("[data-demo-enter]").forEach(b=>b.addEventListener("click", ()=>switchMode("demo")));
+  app.querySelectorAll("[data-demo-exit]").forEach(b=>b.addEventListener("click", ()=>switchMode("real")));
+  app.querySelectorAll("[data-demo-reset]").forEach(b=>b.addEventListener("click", ()=>switchMode("demo", true)));
+  app.querySelectorAll("[data-next-briefing]").forEach(b=>b.addEventListener("click", ()=>nav("briefing")));
+  const ne = document.getElementById("ccNameEdit");
+  if(ne) ne.addEventListener("click", ()=>{ ccEditName = true; render(); document.getElementById("ccNameInput")?.focus(); });
+  const ns = document.getElementById("ccNameSave");
+  if(ns){
+    const save = ()=>{ state.player.name = document.getElementById("ccNameInput").value.trim().slice(0,24); ccEditName = false; saveState(); render(); };
+    ns.addEventListener("click", save);
+    document.getElementById("ccNameInput").addEventListener("keydown", e=>{ if(e.key==="Enter") save(); });
+  }
+  if(state.view==="onboard"){
+    const nameVal = ()=>document.getElementById("obName").value.trim().slice(0,24);
+    app.querySelectorAll("[data-ob-lang]").forEach(b=>b.addEventListener("click", ()=>{ state.player.name = nameVal(); state.lang = b.getAttribute("data-ob-lang"); saveState(); render(); }));
+    const finish = view => { state.player.name = nameVal(); state.onboarded = true; nav(view); };
+    document.getElementById("obStart").addEventListener("click", ()=>finish("briefing"));
+    document.getElementById("obWorld").addEventListener("click", ()=>finish("world"));
+  }
+}
+
 /* ============================= State ============================= */
 const DEFAULT_STATE = {
   lang:"en",
   view:"welcome",
-  player:{ name:"Alex", level:2, xp:340, xpToNext:500 },
-  unlockedLevel:2,
+  player:{ name:"", level:1, xp:0, xpToNext:300 },
+  unlockedLevel:1,
+  onboarded:false,
   missionFilter:{ path:"all", difficulty:"all" },
   stage1:{
     order:["cfo","sales","hr","ops","mktg"],
@@ -2664,9 +2907,15 @@ const DEFAULT_STATE = {
 
 function loadState(){
   try{
-    const raw = localStorage.getItem("casecraft_state_v1");
-    if(!raw) return structuredClone(DEFAULT_STATE);
-    const parsed = JSON.parse(raw);
+    const raw = localStorage.getItem(storeKey());
+    if(!raw) return isDemo() ? demoState() : structuredClone(DEFAULT_STATE);
+    let parsed;
+    try{ parsed = JSON.parse(raw); }catch(err){
+      // never silently overwrite an unreadable save: keep a copy before starting fresh
+      try{ localStorage.setItem(storeKey()+"_unreadable_backup", raw); }catch(e){}
+      return isDemo() ? demoState() : structuredClone(DEFAULT_STATE);
+    }
+    if(parsed.onboarded===undefined) parsed.onboarded = true;   // saves from before onboarding existed are returning players
     return Object.assign(structuredClone(DEFAULT_STATE), parsed, {
       player: Object.assign({}, DEFAULT_STATE.player, parsed.player||{}),
       stage1: Object.assign({}, DEFAULT_STATE.stage1, parsed.stage1||{}),
@@ -2683,11 +2932,12 @@ function migrateState(s){
   return s;
 }
 function saveState(){
-  try{ localStorage.setItem("casecraft_state_v1", JSON.stringify(state)); }catch(e){}
+  try{ localStorage.setItem(storeKey(), JSON.stringify(state)); }catch(e){}
 }
 
 let state = migrateState(loadState());
 migrateCareer(state);
+migrateStage1Updates(state.stage1);
 function t(key){ return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key; }
 
 /* ============================= Data ============================= */
@@ -2798,12 +3048,14 @@ function render(){
     case "briefing": html = viewBriefing(); break;
     case "mission": html = state.stageView===2 ? viewStage2() : viewMission(); break;
     case "drill": html = viewDrill(); break;
+    case "onboard": html = viewOnboard(); break;
     default: html = viewWelcome();
   }
-  app.innerHTML = html + overlayHTML();
+  app.innerHTML = demoBanner() + html + overlayHTML();
   wireGlobal();
   wireView();
   wireCareer();
+  wireV31();
 }
 
 /* ============================= Views ============================= */
@@ -2827,9 +3079,10 @@ function viewWelcome(){
       <p class="welcome-tagline">${t('tagline')}</p>
       <p class="welcome-intro">${t('intro')}</p>
       <div class="welcome-actions">
-        <button class="btn btn-primary btn-lg" data-nav="world">${t('startJourney')}</button>
+        <button class="btn btn-primary btn-lg" data-nav="${state.onboarded?'world':'onboard'}">${state.onboarded && (state.stage1.submitted||state.stage1.startedAt) ? t('welcome_continue') : t('startJourney')}</button>
         <button class="btn btn-ghost btn-lg" data-nav="paths">${t('exploreCareerPaths')}</button>
       </div>
+      ${isDemo() ? "" : `<button class="btn btn-text btn-sm welcome-demo" data-demo-enter>${t('demo_enter')}</button>`}
     </div>
   </div>`;
 }
@@ -2850,7 +3103,7 @@ function viewPaths(){
       <p class="section-sub">${t('careerPathsSub')}</p>
       <div class="path-grid">${cards}</div>
       <div class="center-cta">
-        <button class="btn btn-primary btn-lg" data-nav="world">${t('enterWorld')}</button>
+        <button class="btn btn-primary btn-lg" data-nav="${state.onboarded?'world':'onboard'}">${t('enterWorld')}</button>
       </div>
     </main>
   </div>`;
@@ -2860,7 +3113,7 @@ function viewWorld(){
   const tiles = LOCATIONS.map((loc, i) => {
     const locked = state.unlockedLevel < loc.unlockLevel;
     return `
-    <button class="iso-tile pos-${i} ${state.worldPanel===loc.id?'is-active':''}" data-loc="${loc.id}" data-locked="${locked}" ${locked?'aria-disabled="true"':''} aria-expanded="${state.worldPanel===loc.id}">
+    <button class="iso-tile pos-${i} ${state.worldPanel===loc.id?'is-active':''}" data-loc="${loc.id}" data-locked="${locked}" aria-expanded="${state.worldPanel===loc.id}">
       <span class="iso-shadow"></span>
       <span class="iso-building">${buildingSVG(loc.icon)}</span>
       <span class="iso-label">
@@ -2883,6 +3136,7 @@ function viewWorld(){
         <button class="btn btn-secondary" data-nav="dashboard">${t('dash_title')}</button>
         <button class="btn btn-secondary" data-nav="missions">${t('missions_title')}</button>
       </div>
+      ${isDemo() ? "" : nextStepCard()}
       <div class="iso-stage">
         <div class="iso-ground"></div>
         <div class="iso-grid">${tiles}</div>
@@ -3112,7 +3366,6 @@ function wireView(){
   if(state.view==="world"){
     app.querySelectorAll(".iso-tile").forEach(btn=>{
       btn.addEventListener("click", ()=>{
-        if(btn.getAttribute("data-locked")==="true") return;
         const locId = btn.getAttribute("data-loc");
         state.worldPanel = state.worldPanel===locId ? null : locId; saveState(); render();
         document.getElementById("ccBld")?.scrollIntoView({behavior:"smooth", block:"nearest"});
@@ -3607,6 +3860,56 @@ render();
   .xp-pill-level{font-size:.64rem}
   .cc-bld-list li{flex-wrap:wrap}
 }
+
+/* ===== V3.1: demo mode, onboarding, next step, live updates ===== */
+.cc-demo-bar{position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 18px;background:#fff4e8;border-bottom:1px solid #f1cfae;color:var(--navy-900);font-size:.84rem}
+.cc-demo-bar b{color:var(--orange-600)}
+.cc-demo-actions{display:flex;gap:6px;align-items:center}
+.cc-next{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 18px;padding:14px 18px;border-radius:var(--radius);background:linear-gradient(90deg,var(--navy-900),var(--navy-700));color:#fff;box-shadow:var(--shadow-md)}
+.cc-next strong{display:block;font-size:1.02rem;margin:2px 0}
+.cc-next .muted{color:rgba(255,255,255,.72);margin:0;font-size:.84rem}
+.cc-next .s2-kicker{color:var(--orange-400)}
+.cc-next .btn{flex:none}
+.cc-onboard{max-width:860px}
+.cc-ob-steps{list-style:none;margin:18px 0;padding:0;display:grid;gap:14px}
+.cc-ob-steps>li{display:flex;gap:16px;align-items:flex-start;animation:s2in .4s ease both}
+.cc-ob-steps>li:nth-child(2){animation-delay:.08s}.cc-ob-steps>li:nth-child(3){animation-delay:.16s}
+.cc-ob-steps h3{margin:0 0 10px}
+.cc-ob-steps>li>div{flex:1;min-width:0}
+.cc-ob-n{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--navy-900);color:#fff;font-weight:700}
+.cc-ob-first{border:1.5px solid var(--orange-400)}
+.cc-ob-field{display:flex;flex-direction:column;gap:6px;margin:0 0 12px;font-size:.86rem;color:var(--ink-soft)}
+.cc-ob-langs{display:flex;gap:8px}
+.cc-ob-how{margin:0;padding-left:18px;line-height:1.6;color:var(--ink-soft);font-size:.9rem}
+.cc-ob-how li{margin-bottom:4px}
+.cc-ob-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+
+.cc-text-input{font:inherit;font-size:.95rem;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);max-width:320px;width:100%}
+.cc-text-input:focus{outline:2px solid var(--orange-400);outline-offset:1px;border-color:transparent}
+.cc-name-edit{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.cc-demo-offer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cc-demo-offer p{margin:2px 0 0}
+.cc-lock-note{margin:0 0 10px;padding:8px 12px;border-radius:10px;background:var(--sand-100);font-size:.84rem;color:var(--navy-800)}
+.cc-feed-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.cc-feed-clock{font-size:.78rem;color:var(--ink-soft)}
+.cc-feed-clock b{font-variant-numeric:tabular-nums;color:var(--navy-900)}
+.cc-feed-note{margin:6px 0 0;font-size:.8rem;line-height:1.45;color:var(--ink-soft)}
+.cc-feed-msg.is-new{box-shadow:0 0 0 2px var(--orange-400)}
+.cc-new{display:inline-block;margin-right:6px;padding:1px 7px;border-radius:999px;background:var(--orange-500);color:#fff;font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.cc-toast{position:fixed;right:20px;bottom:20px;z-index:90;max-width:340px;display:flex;flex-direction:column;gap:2px;padding:12px 16px;border-radius:12px;background:var(--navy-900);color:#fff;font-size:.86rem;box-shadow:var(--shadow-lg);border-left:4px solid var(--orange-500);animation:s2in .35s ease;transition:opacity .5s,transform .5s}
+.cc-toast.out{opacity:0;transform:translateY(8px)}
+.welcome-demo{color:rgba(255,255,255,.75)!important;margin-top:4px}
+@media (max-width:520px){
+  .cc-next{flex-direction:column;align-items:stretch}
+  .cc-ob-steps>li{flex-direction:column;gap:10px}
+  .cc-ob-actions .btn{width:100%}
+  .cc-demo-offer{flex-direction:column;align-items:stretch}
+  .cc-toast{left:12px;right:12px;max-width:none}
+}
+@media (prefers-reduced-motion:reduce){ .cc-ob-steps>li,.cc-toast{animation:none} }
+.cc-ob-mission{display:flex;gap:16px;align-items:center;padding:12px;border-radius:12px;background:var(--sand-50)}
+.cc-ob-icon{flex:none;width:64px;height:64px}
+.cc-ob-mission p{margin:4px 0 0;font-size:.9rem}
 
 /* ===== Stage progress (clickable stages) ===== */
 .stage-dot-wrap.is-link{background:none;border:none;padding:0;font:inherit;cursor:pointer;border-radius:10px}

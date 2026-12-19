@@ -6,7 +6,7 @@ An interactive business simulation and career development platform for aspiring 
 
 CASECRAFT puts you in a stylized corporate city at the fictional company **Meridian Group**. You work through realistic missions (in-tray prioritisation, quantitative analysis, written management insight), build evidence across seven business competencies, and progress through illustrative career ranks. Everything is available in **English and Vietnamese**.
 
-## Current version: v3
+## Current version: v3.1
 
 - **Mission 001 — "The First 90 Days"**
   - Stage 1: In-tray prioritisation (Email / Teams / Call inbox).
@@ -17,6 +17,7 @@ CASECRAFT puts you in a stylized corporate city at the fictional company **Merid
 - **Interactive Career World:** Corporate HQ, Consulting Hub, Business Academy, Data Lab, Assessment Arena.
 - **Practice loop:** rotating daily drills, weekly cases with mid-case events, weekly goals, flexible consistency tracking, reflection journal, performance-based achievements.
 - **Performance profile:** competency levels, trends, evidence log.
+- **New players** start clean as a Business Intern with a short onboarding; a separate **demo profile** (stored apart from real progress) is available for presentations.
 - Mobile-friendly (tested at 375px). Optional sound (off by default).
 
 See [CHANGELOG.md](CHANGELOG.md) for full details.
