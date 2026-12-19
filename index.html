@@ -1214,23 +1214,36 @@ function stageTrack(){
       <button class="btn btn-primary btn-sm" data-stage-go="2">${started?t('s2_resume'):t('s2_play')}</button>
     </div>`;
   }
+  const s3s = state.stage3;
+  let s3card;
+  if(!st.completed){
+    s3card = `<div class="preview-card"><div class="preview-num">3</div><span class="badge badge-preview">${t('comingNext')}</span>
+      <h4>${t('stage3_name')}</h4><p class="muted">${t('stage_preview_3')}</p><p class="s2-note">${t('s3_locked_note')}</p></div>`;
+  } else if(s3s.completed){
+    const sc = s3s.score;
+    s3card = `<div class="preview-card s2-card done"><div class="preview-num ok">✓</div><span class="badge badge-done">${t('s2_completed_card')}</span>
+      <h4>${t('stage3_name')}</h4><p class="muted">${t('s2_total')}: <b>${fmtNum(sc.total)} / 15</b> · ${t('s3_rec_dir')} ${sc.strat}</p>
+      <button class="btn btn-secondary btn-sm" data-stage-go="3" data-s3-to="summary">${t('s3_review')}</button></div>`;
+  } else {
+    const started = s3s.phase!=="brief" || s3s.elapsed>0;
+    s3card = `<div class="preview-card s2-card live"><div class="preview-num live">3</div><span class="badge badge-live">${started?t('s2_inprogress'):t('s3_unlocked')}</span>
+      <h4>${t('stage3_name')}</h4><p class="muted">${t('stage_preview_3')}</p>
+      <button class="btn btn-primary btn-sm" data-stage-go="3">${started?t('s2_resume'):t('s3_play')}</button></div>`;
+  }
   const later = [
-    {num:3, nameKey:"stage3_name", descKey:"stage_preview_3"},
     {num:4, nameKey:"stage4_name", descKey:"stage_preview_4"},
     {num:5, nameKey:"stage5_name", descKey:"stage_preview_5"} ];
   return `
     <div class="stage-previews">
       <div class="preview-grid">
       ${s2card}
-      ${later.map(p=>{
-        const unlocked = p.num===3 && st.completed;
-        return `<div class="preview-card ${unlocked?'unlocked':''}">
+      ${s3card}
+      ${later.map(p=>`<div class="preview-card">
           <div class="preview-num">${p.num}</div>
-          ${unlocked?`<span class="badge badge-live">${t('s3_unlocked')}</span>`:`<span class="badge badge-preview">${t('comingNext')}</span>`}
+          <span class="badge badge-preview">${t('comingNext')}</span>
           <h4>${t(p.nameKey)}</h4>
           <p class="muted">${t(p.descKey)}</p>
-          ${unlocked?`<p class="s2-note">${t('s3_next')}</p>`:""}
-        </div>`;}).join("")}
+        </div>`).join("")}
       </div>
     </div>`;
 }
@@ -1397,7 +1410,13 @@ function wireStageTrack(){
   app.querySelectorAll("[data-stage-go]").forEach(b=>b.addEventListener("click", ()=>{
     const n = parseInt(b.getAttribute("data-stage-go"),10);
     if(n===2 && !(state.stage1.submitted || state.currentStage>=2)) return;
+    if(n===3 && !state.stage2.completed) return;
     state.stageView = n;
+    if(n===3){
+      state.currentStage = Math.max(state.currentStage||1, 3);
+      const to = b.getAttribute("data-s3-to");
+      if(to && state.stage3.completed) state.stage3.view = to;
+    }
     if(n===2){
       state.currentStage = Math.max(state.currentStage||1, 2);
       const to = b.getAttribute("data-s2-to");
@@ -1938,8 +1957,9 @@ const ACHIEVEMENTS = [
   { id:"steady_practice", check:()=> consistencyWeeks().some(w=>w.met) },
   { id:"growth_mindset", check:()=> (career().improvements||0) > 0 },
   { id:"on_target", check:()=> (career().goalsDone||[]).length > 0 },
+  { id:"adaptive_leader", check:()=> !!(state.stage3 && state.stage3.completed && state.stage3.score && state.stage3.score.parts.adapt.pts >= 1.5) },
 ];
-const SRC_ACH = { m1s1:["calm_pressure"], m1s2:["data_detective","evidence_first","executive_ready"] };
+const SRC_ACH = { m1s1:["calm_pressure"], m1s2:["data_detective","evidence_first","executive_ready"], m1s3:["adaptive_leader"] };
 
 const BUILDINGS = {
   hq:      { purpose:"bld_hq", items:[{t:"drill",id:"d2"},{t:"drill",id:"d6"},{t:"mission",id:"budgetshortfall"},{t:"adv",id:"adv_rotation"}], ms:"ms_hq", msDone:()=>state.player.level>=3 },
@@ -2002,6 +2022,10 @@ const EVIDENCE_RULES = {
     comp_strategy:  ()=>{ const b = s2InterpResults().b; return (b.b4+b.b5)/2*100; },
     comp_structure: ()=>(state.stage2.score || s2Total()).reason/3*100,
     comp_comm:      ()=>(state.stage2.score || s2Total()).exec/2*100 } },
+  /* Stage 3: each competency reads the rubric criteria that evidence it (see s3CompBreakdown). */
+  m1s3: { kind:"mission", ready:()=>!!(state.stage3 && state.stage3.completed && state.stage3.score), comps:Object.fromEntries(
+    ["comp_strategy","comp_quant","comp_acumen","comp_decision","comp_structure","comp_lead"].map(c=>[c, ()=>{
+      const row = s3CompBreakdown(state.stage3.score).find(x=>x[0]===c); return row ? row[1]*100 : null; }])) },
 };
 function recordEvidence(src){
   const r = EVIDENCE_RULES[src]; if(!r || !r.ready()) return 0;
@@ -2098,7 +2122,7 @@ function goalProgress(g){
   if(g.type==="sessions3") return { have:Math.min(3,sessions.length), need:3 };
   const count = ids => new Set(sessions.filter(s=>ids.includes(s.id)).map(s=>s.id+s.at)).size;
   if(g.type==="quant") return { have:Math.min(2, count(["d1","d4","w1","w2","m1s2"])), need:2 };
-  if(g.type==="fullcase") return { have:Math.min(1, sessions.filter(s=>s.id==="m1s2" || /^w/.test(s.id)).length), need:1 };
+  if(g.type==="fullcase") return { have:Math.min(1, sessions.filter(s=>s.id==="m1s2" || s.id==="m1s3" || /^w/.test(s.id)).length), need:1 };
   if(g.type==="comm") return { have:Math.min(2, count(["d5","w2","m1s2"])), need:2 };
   return { have:0, need:1 };
 }
@@ -2372,7 +2396,7 @@ function viewProfile(){
   </div>`;
 }
 function srcLabel(k){
-  if(k==="m1s1"||k==="m1s2") return t('src_'+k);
+  if(k==="m1s1"||k==="m1s2"||k==="m1s3") return t('src_'+k);
   const id = k.split(":")[0]; const d = drillById(id);
   return d ? t(d.titleKey) : k;
 }
@@ -2515,11 +2539,11 @@ function buildingItems(locId){
       return `<li><div><strong>${t(d.titleKey)}</strong><span>${t('weekly_title')}</span></div><button class="btn btn-sm btn-primary" data-open-drill="${d.id}">${t('it_open')}</button></li>`;
     }
     if(it.t==="stage"){
-      const n = it.n, ok = n===1 ? state.stage1.submitted : n===2 ? state.stage2.completed : false;
-      const open = n===1 || (n===2 && (state.stage1.submitted||state.currentStage>=2));
-      if(n<=2){ total++; if(ok) done++; }
+      const n = it.n, ok = n===1 ? state.stage1.submitted : n===2 ? state.stage2.completed : n===3 ? state.stage3.completed : false;
+      const open = n===1 || (n===2 && (state.stage1.submitted||state.currentStage>=2)) || (n===3 && state.stage2.completed);
+      if(n<=3){ total++; if(ok) done++; }
       return `<li><div><strong>${tf('it_stage',{n})} · ${t('stage'+n+'_name')}</strong><span>${t('m1_name')}</span></div>
-        ${n<=2 ? `<button class="btn btn-sm ${ok?'btn-secondary':'btn-primary'}" data-bld-stage="${n}" ${open?"":"disabled"}>${ok?t('it_done'):open?t('it_open'):t('it_locked')}</button>`
+        ${n<=3 ? `<button class="btn btn-sm ${ok?'btn-secondary':'btn-primary'}" data-bld-stage="${n}" ${open?"":"disabled"}>${ok?t('it_done'):open?t('it_open'):t('it_locked')}</button>`
                : `<span class="cc-tag">${state.stage2.completed?t('s3_unlocked')+" · ":""}${t('it_preview')}</span>`}</li>`;
     }
     if(it.t==="mission"){
@@ -2593,6 +2617,7 @@ function wireCareer(){
   app.querySelectorAll("[data-bld-stage]").forEach(b=>b.addEventListener("click", ()=>{
     const n = +b.getAttribute("data-bld-stage"); state.worldPanel = null; state.stageView = n;
     if(n===2){ state.currentStage = Math.max(state.currentStage||1, 2); if(state.stage2.completed) state.stage2.view = "summary"; }
+    if(n===3){ if(!state.stage2.completed){ state.stageView = 2; } else { state.currentStage = Math.max(state.currentStage||1, 3); if(state.stage3.completed) state.stage3.view = "summary"; } }
     nav("mission");
   }));
 }
@@ -2797,6 +2822,7 @@ function recentActivityHTML(){
   const c = career(), items = [];
   const xpOf = src => { const x = c.xpLog.find(e=>e.src===src); return x ? x.credited : null; };
   if(state.stage1.submitted){ const x = c.xpLog.find(e=>e.src==="m1s1"); items.push({ at:(x&&x.at)||"", txt:tf('activity_s1',{score:state.stage1.firstScore ?? state.stage1.score}), xp:xpOf("m1s1") }); }
+  if(state.stage3.completed && state.stage3.score){ const x = c.xpLog.find(e=>e.src==="m1s3"); items.push({ at:(x&&x.at)||"", txt:tf('activity_s3',{score:fmtNum(state.stage3.score.total)}), xp:xpOf("m1s3") }); }
   if(state.stage2.completed && state.stage2.score){ const x = c.xpLog.find(e=>e.src==="m1s2"); items.push({ at:(x&&x.at)||"", txt:tf('activity_s2',{score:fmtNum(state.stage2.score.total)}), xp:xpOf("m1s2") }); }
   Object.entries(c.attempts).forEach(([id, arr])=>{ const d = drillById(id); if(!d) return;
     arr.forEach(a=>items.push({ at:a.at, txt:tf('act_drill',{title:t(d.titleKey), score:a.score}), xp:a.xp ? a.xp.credited : null, practice:!a.first })); });
@@ -2817,6 +2843,10 @@ function nextStepCard(){
   } else if(!s2.completed){
     title = t(s2.elapsed>0 || s2.view!=="data" ? 'next_s2_resume' : 'next_s2'); meta = t('next_s2_meta');
     btn = `<button class="btn btn-primary" data-bld-stage="2">${t('next_go')}</button>`;
+  } else if(!state.stage3.completed){
+    const s3s = state.stage3;
+    title = t(s3s.phase!=="brief" || s3s.elapsed>0 ? 'next_s3_resume' : 'next_s3'); meta = t('next_s3_meta');
+    btn = `<button class="btn btn-primary" data-bld-stage="3">${t('next_go')}</button>`;
   } else if(!c.xpLog.some(x=>x.src==="daily:"+localDate())){
     const d = drillById(todaysDaily()); title = tf('next_daily',{title:t(d.titleKey)}); meta = t(d.comp)+" · ~5 "+t('mins');
     btn = `<button class="btn btn-primary" data-open-drill="${d.id}">${t('next_go')}</button>`;
@@ -2883,6 +2913,872 @@ function wireV31(){
   }
 }
 
+/* ============================= Stage 3 strings ============================= */
+Object.assign(I18N.en, {
+  stage_preview_3:"Allocate a VND 2 billion transformation budget, choose a strategic direction, respond to a client escalation and brief the executive team.",
+  s3_locked_note:"Unlocks when Stage 2 is complete.", s3_review:"Review Stage 3", s3_play:"Start Stage 3",
+  next_s3:"Continue to Stage 3: Strategic Decision-Making", next_s3_resume:"Resume Stage 3: Strategic Decision-Making",
+  next_s3_meta:"VND 2 billion budget, three strategic options, one client escalation · about 10 minutes",
+  next_done_meta:"Mission 001 Stages 1–3, today's drill and this week's challenge are done. Stage 4 arrives in a later iteration.",
+  activity_s3:"Completed: The First 90 Days, Stage 3 ({score}/15)", src_m1s3:"The First 90 Days · Stage 3",
+  ach_adaptive_leader:"Adaptive Leader", ach_adaptive_leader_d:"Score at least 1.5/2 for adaptability when new information arrives in Stage 3.",
+  s3_bn:"bn", s3_kicker:"Stage 3 · Executive assignment", s3_meta_duration:"~10 min", s3_meta_points:"15 points", s3_target:"target 10:00",
+  s3_rule_note:"Scoring is rule-based and transparent, not AI. There is no single correct strategy: points come from how well your choices, reasoning and evidence fit together.",
+  s3_v_brief:"Briefing", s3_v_allocate:"Budget", s3_v_strategy:"Strategy", s3_v_event:"New development", s3_v_recommend:"Recommendation", s3_v_summary:"Results",
+  s3_mail_from:"CEO", s3_mail_role:"Meridian Group · Office of the CEO", s3_mail_time:"Today, 14:05",
+  s3_mail_subject:"Your recommendation for Thursday's ExCo: VND 2bn transformation budget",
+  s3_mail_body:"Thank you for the analysis. The board approved a one-off transformation budget of VND 2 billion for the next two quarters, and I want a recommendation from you, not a menu. Tell us where to put the money, what we deliberately won't do, and what has to be true for it to work. Please be clear about what we know and what we are still assuming. The analysis did not prove why profit fell.",
+  s3_mail_att1:"Stage2_findings.pdf", s3_mail_att2:"Initiative_proposals_v3.xlsx", s3_mail_invite:"ExCo · Thursday 09:00",
+  s3_situation:"Situation at a glance",
+  s3_situation_text:"Revenue is growing, but costs grew faster and service levels slipped in the same quarter. The executive team has five funding proposals and enough budget for only some of them.",
+  s3_k_rev:"Revenue", s3_k_op:"Operating profit", s3_k_margin:"Operating margin", s3_k_compl:"Customer complaints", s3_k_otd:"On-time delivery", s3_q_vs:"this quarter vs last",
+  s3_fact:"Facts (from the data)", s3_assumption:"Assumptions (not yet tested)", s3_forecast:"Forecast (illustrative)",
+  s3_fact1:"Revenue rose 12% (VND 100bn → 112bn), but operating profit fell from 15bn to 8bn (about −46.7%).",
+  s3_fact2:"COGS rose from 60% to about 64.3% of revenue, and OPEX from 25% to about 28.6%.",
+  s3_fact3:"Complaints rose from 420 to 610, and on-time delivery fell from 94% to 82%.",
+  s3_assump1:"Delivery and service problems may be linked to the profit decline, but the data does not prove it.",
+  s3_assump2:"The cost increase could reflect supplier prices, product mix or internal inefficiency. The breakdown has not been done yet.",
+  s3_fc1:"Finance's working forecast: if nothing changes, operating margin stays below 8% next quarter. This is an estimate, not a fact.",
+  s3_budget_l:"Budget", s3_deadline_l:"Decision deadline", s3_deadline:"ExCo, Thursday 09:00", s3_deliver_l:"You deliver", s3_deliver:"Allocation, strategy, 30-day plan",
+  s3_open_portfolio:"Review the investment proposals",
+  s3_alloc_title:"Allocate the VND 2 billion budget",
+  s3_alloc_intro:"Fund one or more initiatives. Each proposal is all-or-nothing at the amount shown. Open the details to see benefits, risks and assumptions. You can change your mind until you submit your decision.",
+  s3_alloc_locked:"Your initial allocation is submitted. You can revisit it in response to the new development.",
+  s3_allocated:"Allocated", s3_remaining:"{n} remaining", s3_over:"Over budget by {n}",
+  s3_over_msg:"This allocation exceeds the VND 2bn budget. Remove an initiative to continue. Over-budget plans can't be submitted.",
+  s3_would_over:"Funding this would exceed the budget by {n}.", s3_pick_one:"Fund at least one initiative to continue.",
+  s3_fund:"Fund", s3_funded:"Funded", s3_details:"Benefits, risks and assumptions", s3_benefits:"Expected benefits", s3_risks:"Risks", s3_assumptions:"Key assumption",
+  s3_addresses:"Addresses", s3_risk_low:"Lower execution risk", s3_risk_med:"Moderate execution risk", s3_risk_high:"Higher execution risk",
+  s3_t_cogs:"COGS", s3_t_margin:"margin", s3_t_delivery:"on-time delivery", s3_t_complaints:"complaints", s3_t_revenue:"revenue", s3_t_opex:"OPEX",
+  s3_i_sup:"Supplier renegotiation", s3_i_sup_time:"2–3 months",
+  s3_i_sup_sum:"Renegotiate prices and terms with the largest suppliers, starting with the categories where costs rose most.",
+  s3_i_sup_ben:"Directly targets the rise in COGS, the largest cost movement in the data. It is relatively cheap and can show results within a quarter if price increases are the issue.",
+  s3_i_sup_risk:"Suppliers may push back or trade price for slower service or lower quality. It does nothing for delivery or complaints.",
+  s3_i_sup_ass:"COGS rose mainly because of input prices, not product mix or volume. This hasn't been confirmed yet.",
+  s3_i_del:"Delivery optimisation", s3_i_del_time:"3–4 months",
+  s3_i_del_sum:"Redesign routing, warehouse slotting and carrier management to restore delivery reliability.",
+  s3_i_del_ben:"Targets the fall in on-time delivery (94% → 82%) and likely reduces complaints. It protects relationships with key accounts.",
+  s3_i_del_risk:"Depends on carrier partners and warehouse capacity. Benefits build over months, and its effect on margin is indirect and uncertain.",
+  s3_i_del_ass:"Most delays are within Meridian's control (routing, warehouses) rather than caused only by an external carrier outage.",
+  s3_i_ret:"Customer retention programme", s3_i_ret_time:"1–2 months",
+  s3_i_ret_sum:"Service recovery and dedicated account management for the top customers affected by service failures.",
+  s3_i_ret_ben:"Fast and visible. It protects existing revenue while operational fixes take effect, and gives Sales something concrete to offer clients.",
+  s3_i_ret_risk:"Treats symptoms if delivery isn't fixed. Credits and discounts can squeeze margin further.",
+  s3_i_ret_ass:"Rising complaints are putting revenue from existing customers at risk of churn.",
+  s3_i_mkt:"Marketing campaign", s3_i_mkt_time:"1–3 months",
+  s3_i_mkt_sum:"A brand and promotion push to accelerate revenue growth in priority channels.",
+  s3_i_mkt_ben:"Could add revenue quickly and defend market share against competitors.",
+  s3_i_mkt_risk:"Growth is already not turning into profit. More volume could add strain to a service operation that is already slipping, and promotions can dilute margin.",
+  s3_i_mkt_ass:"Additional sales will earn a positive margin and the operation can serve the extra volume.",
+  s3_i_aut:"Process automation", s3_i_aut_time:"6–9 months",
+  s3_i_aut_sum:"Automate order processing, invoicing and parts of warehouse operations.",
+  s3_i_aut_ben:"Targets the rise in OPEX and could improve reliability over time. It builds longer-term competitiveness.",
+  s3_i_aut_risk:"The largest and slowest item, with integration and adoption risk. Payback likely falls beyond the next two quarters, and it uses most of the budget.",
+  s3_i_aut_ass:"The OPEX increase is driven by process inefficiency rather than one-off costs.",
+  s3_cmp_title:"Trade-off comparison", s3_cmp_init:"Initiative", s3_cmp_cost:"VND bn", s3_cmp_speed:"Speed to impact", s3_cmp_exec:"Execution risk",
+  s3_cmp_margin:"Cost / margin", s3_cmp_service:"Service", s3_cmp_growth:"Growth",
+  s3_cmp_note:"These are qualitative judgements from the proposals, not forecasts. No combination is pre-marked as correct.",
+  s3_to_strategy:"Choose a strategic direction",
+  s3_strat_title:"Choose and justify a strategic direction",
+  s3_strat_intro:"Pick the direction that best describes your plan, then explain it in four short answers. A sentence or two each is enough.",
+  s3_total:"Total", s3_s_focus:"Focus:", s3_s_accepts:"Accepts:", s3_s_not:"Not prioritised:",
+  s3_sA:"Stabilise operations first", s3_sA_focus:"delivery reliability and operating efficiency; protect existing customers.", s3_sA_acc:"slower growth in the next two quarters.", s3_sA_not:"aggressive growth investment.",
+  s3_sB:"Protect revenue and customer relationships", s3_sB_focus:"retention, key accounts and fixing service failures.", s3_sB_acc:"slower operational transformation.", s3_sB_not:"large automation projects.",
+  s3_sC:"Selective growth and transformation", s3_sC_focus:"operational fixes combined with a carefully selected growth bet.", s3_sC_acc:"more execution complexity.", s3_sC_not:"doing everything at once.",
+  s3_archetype_note:"These are strategic archetypes, not an answer key. Any of them can score well if your allocation and reasoning are consistent with it.",
+  s3_why_fit:"Why does this direction fit the evidence?", s3_why_fit_h:"Cite the figures you're relying on.",
+  s3_why_trade:"Which trade-offs are you accepting?", s3_why_trade_h:"What gets worse, slower or riskier because of this choice?",
+  s3_why_not:"What are you deliberately not prioritising?", s3_why_not_h:"Name what you are leaving unfunded and why.",
+  s3_why_ass:"What must be true for this to work?", s3_why_ass_h:"State the assumptions you would test first.",
+  s3_words:"{n} words", s3_need_fields:"Choose a direction and answer all four questions (at least a few words each) to submit.",
+  s3_submit_decision:"Submit decision to ExCo", s3_to_event:"See the new development",
+  s3_event_title:"New development", s3_event_intro:"Twenty minutes after you submit, two messages arrive. Decide whether your plan still holds.",
+  s3_ev_from:"Sales Director", s3_ev_role:"Teams · just now",
+  s3_ev_text:"Heads-up: one of our largest retail clients says they will reduce order volume next quarter unless delivery reliability improves. They want to see a credible plan by Friday. I don't know yet how much volume is really at risk.",
+  s3_ev2_from:"CFO", s3_ev2_role:"Meridian Group · Finance", s3_ev2_time:"Today, 15:40",
+  s3_ev2_subject:"Re: client escalation, budget unchanged",
+  s3_ev2_body:"The budget stays at VND 2bn. If you want to change the allocation, tell me what you would drop. If you keep it, tell me how we handle this client. Either is fine if the reasoning holds.",
+  s3_your_decision:"Your submitted decision", s3_keep:"Keep my allocation", s3_keep_d:"Defend your plan and explain how you will handle the client.",
+  s3_adjust:"Adjust the allocation", s3_adjust_d:"Rebalance within the same VND 2bn and explain what you gave up.",
+  s3_strategy_now:"Strategic direction after the update",
+  s3_reason_l:"Your response to the CEO and Sales Director", s3_reason_h:"What do you do about the client, and why? Keeping your plan is fine if your reasoning holds.",
+  s3_confirm_event:"Confirm response", s3_event_need:"Choose keep or adjust and write a short response (at least five words). An adjusted plan must stay within budget.",
+  s3_cons_title:"What happens next", s3_cons_note:"Outcomes are illustrative and show the likely direction, not a guaranteed result.",
+  s3_cons_funded:"Your plan already funds delivery optimisation. Sales can share a dated recovery plan, and the client agrees to hold volumes until the next quarterly review, provided progress is visible.",
+  s3_cons_added:"You moved budget into delivery optimisation. Sales can show the client a funded recovery plan, and the client holds volumes for now. The initiatives you released are delayed.",
+  s3_cons_mitigated:"No delivery fix is funded, but you set out how to manage the account and accepted the risk explicitly. The client keeps current orders for now and will reassess in six weeks. The exposure stays open.",
+  s3_cons_exposed:"With no funded delivery fix and no clear plan for the account, the client signals it will cut its next order. Sales escalates the account as at risk.",
+  s3_cons_released:"Released to fund the change: {list}.",
+  s3_to_rec:"Write the executive recommendation",
+  s3_rec_title:"Executive recommendation", s3_rec_intro:"A short note for ExCo. Direction and allocation are filled in from your decisions. Keep each answer brief: clear and specific beats long.",
+  s3_rec_dir:"Strategic direction", s3_rec_alloc:"Budget allocation",
+  s3_rec_impact:"3 · Expected business impact", s3_rec_impact_h:"What should change, roughly when? Separate expectations from facts.",
+  s3_rec_risks:"4 · Main risks", s3_rec_risks_h:"The risks specific to what you funded, and how you'd know early.",
+  s3_rec_actions:"5 · First actions in the next 30 days", s3_rec_actions_h:"Two to four concrete steps, one per line.",
+  s3_rec_kpis:"6 · KPIs to monitor", s3_rec_kpis_h:"Two to four measures that would show whether it's working.",
+  s3_submit:"Submit recommendation", s3_rec_need:"Fill in all four fields (at least a few words each) to submit.",
+  s3_sum_kicker:"Stage 3 complete", s3_by_comp:"Score by competency (learning indicator, 0–100)",
+  s3_r_align:"Strategic alignment with evidence", s3_r_alloc:"Resource allocation and financial discipline", s3_r_trade:"Trade-off awareness",
+  s3_r_risk:"Risk and assumption evaluation", s3_r_adapt:"Adaptability to new information", s3_r_clarity:"Clarity of recommendation",
+  s3_c_coh:"Allocation matches the chosen direction", s3_c_evidence:"Uses Stage 2 evidence accurately", s3_c_kpi:"KPIs track what you funded", s3_c_causal:"No unsupported causal claim",
+  s3_c_budget:"Budget respected", s3_c_util:"Budget used deliberately", s3_c_lever:"Protects margin with a cost lever", s3_c_mkt:"Growth spend is disciplined",
+  s3_c_trade:"Names a concrete trade-off", s3_c_notprio:"States what is not prioritised", s3_c_horizon:"Considers timing (short vs long term)",
+  s3_c_assume:"States a testable assumption", s3_c_riskspec:"Risks specific to the plan", s3_c_uncert:"Acknowledges uncertainty or how to validate",
+  s3_c_relevant:"Responds to the client and delivery issue", s3_c_action:"Proposes a concrete next step", s3_c_cohere:"Response is consistent with the final plan",
+  s3_c_clarity:"Complete, concise and structured",
+  s3_coh_none:"No initiative funded.",
+  s3_coh_A_full:"Operations-led allocation with no growth spend fits 'stabilise first'.", s3_coh_A_part:"Partly consistent: some spend doesn't match 'stabilise first'.", s3_coh_A_none:"The allocation doesn't support 'stabilise first'.",
+  s3_coh_B_full:"Retention plus a delivery fix fits 'protect revenue and customers'.", s3_coh_B_part:"Partly consistent: customer protection needs both retention and a service fix, and large automation contradicts it.", s3_coh_B_none:"Nothing in the allocation protects customers.",
+  s3_coh_C_full:"An operational fix plus a selected growth bet fits 'selective growth and transformation'.", s3_coh_C_part:"Partly consistent: retention is defensive, not the growth element this direction implies.", s3_coh_C_none:"Selective growth needs both an operational fix and a growth investment.",
+  s3_n_misstated:"A figure doesn't match the Stage 2 data.", s3_n_ev_ok:"Cites at least two indicators with figures.", s3_n_ev_few:"Cite at least two indicators with their figures.",
+  s3_n_kpi_ok:"Your KPIs measure what your initiatives target.", s3_n_kpi_off:"Your KPIs don't track the initiatives you funded.", s3_n_kpi_few:"Name at least two measurable KPIs.",
+  s3_n_causal:"States an operational issue as the proven cause of the profit fall. The data doesn't show that.", s3_n_nocausal:"Keeps operational issues as evidence and hypotheses, not proven causes.",
+  s3_n_over:"The plan exceeds VND 2bn, so no financial-discipline points.", s3_n_util_ok:"Uses most of the budget.", s3_n_util_reserve:"Leaves budget unallocated with a stated reserve rationale.", s3_n_util_low:"Leaves a large share unallocated without explaining why.",
+  s3_n_lever_ok:"Includes a cost lever for the margin problem.", s3_n_lever_no:"Nothing in the plan or the first actions addresses the cost increase.",
+  s3_n_mkt_ok:"Marketing spend comes with a margin or conversion check.", s3_n_mkt_no:"Marketing is funded, but its margin risk isn't acknowledged.", s3_n_mkt_na:"No growth spend to justify.",
+  s3_n_trade_ok:"Names what you give up.", s3_n_trade_vague:"Say explicitly what gets slower, worse or riskier.",
+  s3_n_notprio_ok:"Names an unfunded initiative and stays consistent.", s3_n_notprio_conflict:"Names something you actually funded as 'not prioritised'.", s3_n_notprio_none:"Name the specific initiative you're leaving out.",
+  s3_n_horizon_ok:"Considers timing and payback.", s3_n_horizon_no:"Add when benefits arrive (weeks, quarters, longer).",
+  s3_n_assume_ok:"States a condition that must hold, linked to the plan.", s3_n_assume_vague:"Phrase it as a testable condition (for example, 'if COGS rose mainly from supplier prices…').",
+  s3_n_risk_ok:"Names a risk specific to what you funded.", s3_n_risk_generic:"Make the risk specific to your initiatives.",
+  s3_n_uncert_ok:"Says how you would validate or monitor.", s3_n_uncert_no:"Say how you'd check whether it's working or test the assumption.",
+  s3_n_rel_ok:"Addresses the client and delivery reliability directly.", s3_n_rel_no:"Respond to the client's delivery concern specifically.",
+  s3_n_act_ok:"Includes a concrete step (a call, a plan, a check or a reallocation).", s3_n_act_no:"Add what you will actually do and when.",
+  s3_n_coh_del:"Your final plan funds delivery, so the response is credible.", s3_n_coh_accept:"You kept delivery unfunded and accepted or mitigated the risk explicitly.", s3_n_coh_no:"The response doesn't match the final plan: no delivery fix and no stated mitigation or acceptance.",
+  s3_n_nosubstance:"No credit for avoiding errors when the justification has no evidence, trade-off or assumption.", s3_n_capped:"Capped at 1: the allocation isn't backed by any reasoning.",
+  s3_n_cl_missing:"One or more sections are too thin.", s3_n_cl_long:"Some answers are long. ExCo needs it brief.", s3_n_cl_actions:"List at least two distinct first actions.", s3_n_cl_ok:"Complete, brief and structured.",
+  s3_key_weak:"Most important strategic weakness",
+  s3_weak_align:"The link between your evidence, your direction and what you funded is the weakest part of the case.",
+  s3_weak_alloc:"The budget isn't used with clear discipline: the margin problem, idle funds or growth spend need a sharper rationale.",
+  s3_weak_trade:"The trade-offs aren't explicit. ExCo needs to see what you are giving up, not only what you are doing.",
+  s3_weak_risk:"The assumptions and risks are generic, so it's unclear what would make this plan fail.",
+  s3_weak_adapt:"Your response to the client escalation doesn't connect the new information to your plan.",
+  s3_weak_clarity:"The recommendation is hard to act on: incomplete, long or without distinct first steps.",
+  s3_action_align:"Next case: write one line per funded item stating which data point it addresses before you write anything else.",
+  s3_action_alloc:"Next case: check that the plan tackles the biggest financial problem and justify any unspent budget or growth spend.",
+  s3_action_trade:"Next case: finish the sentence 'By choosing this, we accept that…' and name what you are not funding.",
+  s3_action_risk:"Next case: for each assumption, write the test that would prove it wrong in 30 days.",
+  s3_action_adapt:"Next case: when news arrives, state whether it changes your plan, why, and the one action you will take.",
+  s3_action_clarity:"Next case: limit each section to two lines and put first actions on separate lines.",
+  s3_well:"What you did well",
+  s3_good_align:"Your direction, allocation and evidence fit together.", s3_good_alloc:"You used the budget with financial discipline.", s3_good_trade:"You made your trade-offs explicit.",
+  s3_good_risk:"You stated testable assumptions and specific risks.", s3_good_adapt:"You handled the client escalation coherently.", s3_good_clarity:"Your recommendation is concise and actionable.",
+  s3_stronger_text:"A strong Management Trainee ties every part of the budget to a data point, separates what is known (margin down 7.9pp, delivery down 12pp) from what is assumed (why it happened), and says out loud what the plan sacrifices. When the client escalates, they first size the exposure, then decide whether to change the plan, and either way give Sales something concrete to tell the client.",
+  s3_model_title:"One strong recommendation (not the only answer)",
+  s3_model_text:"Direction: stabilise operations first (A), protecting key customers. Allocation: supplier renegotiation 0.5bn + delivery optimisation 0.8bn + retention 0.6bn = 1.9bn, keeping 0.1bn as contingency. Why: margin fell from 15% to about 7.1% while COGS rose 4.3pp and on-time delivery fell 12pp. We don't yet know the causes, so we fund the levers that address each signal and can be tested within a quarter. Trade-offs: no marketing or automation this half, so growth slows and the OPEX increase is only partly addressed. Assumptions: COGS rose mainly through input prices, and most delays are within our control. Risks: supplier pushback and carrier capacity. First 30 days: COGS breakdown by supplier, a delivery root-cause review, a recovery call with the top 10 accounts. KPIs: operating margin, COGS % of revenue, on-time delivery, complaints, key-account retention.",
+  s3_model_note:"Strategies B and C can score equally well when the allocation, evidence and trade-offs are consistent.",
+});
+Object.assign(I18N.vi, {
+  stage_preview_3:"Phân bổ ngân sách chuyển đổi 2 tỷ đồng, chọn định hướng chiến lược, xử lý một khách hàng phàn nàn và báo cáo ban điều hành.",
+  s3_locked_note:"Mở khóa khi hoàn thành Giai đoạn 2.", s3_review:"Xem lại Giai đoạn 3", s3_play:"Bắt đầu Giai đoạn 3",
+  next_s3:"Tiếp tục Giai đoạn 3: Ra quyết định Chiến lược", next_s3_resume:"Tiếp tục làm Giai đoạn 3: Ra quyết định Chiến lược",
+  next_s3_meta:"Ngân sách 2 tỷ đồng, ba phương án chiến lược, một tình huống khách hàng · khoảng 10 phút",
+  next_done_meta:"Giai đoạn 1–3 của Nhiệm vụ 001, bài hôm nay và thử thách tuần đã xong. Giai đoạn 4 sẽ có trong lần cập nhật sau.",
+  activity_s3:"Đã hoàn thành: 90 Ngày Đầu Tiên, Giai đoạn 3 ({score}/15)", src_m1s3:"90 Ngày Đầu Tiên · Giai đoạn 3",
+  ach_adaptive_leader:"Lãnh đạo Linh hoạt", ach_adaptive_leader_d:"Đạt ít nhất 1,5/2 điểm về khả năng thích ứng khi có thông tin mới ở Giai đoạn 3.",
+  s3_bn:"tỷ", s3_kicker:"Giai đoạn 3 · Nhiệm vụ từ ban điều hành", s3_meta_duration:"~10 phút", s3_meta_points:"15 điểm", s3_target:"mục tiêu 10:00",
+  s3_rule_note:"Chấm điểm theo quy tắc minh bạch, không phải AI. Không có chiến lược đúng duy nhất: điểm đến từ việc lựa chọn, lập luận và bằng chứng của bạn khớp với nhau đến đâu.",
+  s3_v_brief:"Giao việc", s3_v_allocate:"Ngân sách", s3_v_strategy:"Chiến lược", s3_v_event:"Diễn biến mới", s3_v_recommend:"Đề xuất", s3_v_summary:"Kết quả",
+  s3_mail_from:"Tổng Giám đốc", s3_mail_role:"Meridian Group · Văn phòng Tổng Giám đốc", s3_mail_time:"Hôm nay, 14:05",
+  s3_mail_subject:"Đề xuất của bạn cho cuộc họp ExCo thứ Năm: ngân sách chuyển đổi 2 tỷ đồng",
+  s3_mail_body:"Cảm ơn bạn về bản phân tích. Hội đồng quản trị đã duyệt ngân sách chuyển đổi một lần 2 tỷ đồng cho hai quý tới, và tôi cần một đề xuất từ bạn, không phải một danh sách lựa chọn. Hãy cho chúng tôi biết nên đầu tư vào đâu, điều gì chúng ta chủ động không làm, và điều gì phải đúng để kế hoạch thành công. Hãy nói rõ điều gì chúng ta đã biết và điều gì vẫn đang là giả định. Phân tích chưa chứng minh được vì sao lợi nhuận giảm.",
+  s3_mail_att1:"KetQua_GiaiDoan2.pdf", s3_mail_att2:"DeXuat_SangKien_v3.xlsx", s3_mail_invite:"ExCo · Thứ Năm 09:00",
+  s3_situation:"Tổng quan tình hình",
+  s3_situation_text:"Doanh thu đang tăng, nhưng chi phí tăng nhanh hơn và chất lượng dịch vụ giảm trong cùng quý. Ban điều hành có năm đề xuất cần vốn và ngân sách chỉ đủ cho một phần trong số đó.",
+  s3_k_rev:"Doanh thu", s3_k_op:"Lợi nhuận hoạt động", s3_k_margin:"Biên lợi nhuận hoạt động", s3_k_compl:"Khiếu nại khách hàng", s3_k_otd:"Giao hàng đúng hạn", s3_q_vs:"quý này so với quý trước",
+  s3_fact:"Sự thật (từ dữ liệu)", s3_assumption:"Giả định (chưa kiểm chứng)", s3_forecast:"Dự báo (minh họa)",
+  s3_fact1:"Doanh thu tăng 12% (100 → 112 tỷ đồng), nhưng lợi nhuận hoạt động giảm từ 15 xuống 8 tỷ (khoảng −46,7%).",
+  s3_fact2:"Giá vốn tăng từ 60% lên khoảng 64,3% doanh thu, và chi phí hoạt động từ 25% lên khoảng 28,6%.",
+  s3_fact3:"Khiếu nại tăng từ 420 lên 610, và tỷ lệ giao hàng đúng hạn giảm từ 94% xuống 82%.",
+  s3_assump1:"Vấn đề giao hàng và dịch vụ có thể liên quan đến việc lợi nhuận giảm, nhưng dữ liệu chưa chứng minh điều đó.",
+  s3_assump2:"Chi phí tăng có thể do giá nhà cung cấp, cơ cấu sản phẩm hoặc kém hiệu quả nội bộ. Chưa có phân tích chi tiết.",
+  s3_fc1:"Dự báo tạm thời của Tài chính: nếu không thay đổi gì, biên lợi nhuận hoạt động quý tới vẫn dưới 8%. Đây là ước tính, không phải sự thật.",
+  s3_budget_l:"Ngân sách", s3_deadline_l:"Hạn quyết định", s3_deadline:"ExCo, Thứ Năm 09:00", s3_deliver_l:"Bạn cần nộp", s3_deliver:"Phân bổ, chiến lược, kế hoạch 30 ngày",
+  s3_open_portfolio:"Xem các đề xuất đầu tư",
+  s3_alloc_title:"Phân bổ ngân sách 2 tỷ đồng",
+  s3_alloc_intro:"Cấp vốn cho một hoặc nhiều sáng kiến. Mỗi đề xuất được cấp đủ hoặc không cấp, theo số tiền ghi trên thẻ. Mở phần chi tiết để xem lợi ích, rủi ro và giả định. Bạn có thể thay đổi cho đến khi nộp quyết định.",
+  s3_alloc_locked:"Phân bổ ban đầu đã được nộp. Bạn có thể xem lại khi xử lý diễn biến mới.",
+  s3_allocated:"Đã phân bổ", s3_remaining:"Còn lại {n}", s3_over:"Vượt ngân sách {n}",
+  s3_over_msg:"Phân bổ này vượt ngân sách 2 tỷ đồng. Hãy bỏ bớt một sáng kiến để tiếp tục. Kế hoạch vượt ngân sách không thể nộp.",
+  s3_would_over:"Cấp vốn cho mục này sẽ vượt ngân sách {n}.", s3_pick_one:"Hãy cấp vốn cho ít nhất một sáng kiến để tiếp tục.",
+  s3_fund:"Cấp vốn", s3_funded:"Đã cấp vốn", s3_details:"Lợi ích, rủi ro và giả định", s3_benefits:"Lợi ích kỳ vọng", s3_risks:"Rủi ro", s3_assumptions:"Giả định chính",
+  s3_addresses:"Tác động đến", s3_risk_low:"Rủi ro thực thi thấp", s3_risk_med:"Rủi ro thực thi vừa", s3_risk_high:"Rủi ro thực thi cao",
+  s3_t_cogs:"giá vốn", s3_t_margin:"biên lợi nhuận", s3_t_delivery:"giao hàng đúng hạn", s3_t_complaints:"khiếu nại", s3_t_revenue:"doanh thu", s3_t_opex:"chi phí hoạt động",
+  s3_i_sup:"Đàm phán lại với nhà cung cấp", s3_i_sup_time:"2–3 tháng",
+  s3_i_sup_sum:"Đàm phán lại giá và điều khoản với các nhà cung cấp lớn nhất, bắt đầu từ nhóm hàng có chi phí tăng mạnh nhất.",
+  s3_i_sup_ben:"Tác động trực tiếp vào mức tăng giá vốn, biến động chi phí lớn nhất trong dữ liệu. Chi phí tương đối thấp và có thể thấy kết quả trong một quý nếu giá đầu vào là vấn đề.",
+  s3_i_sup_risk:"Nhà cung cấp có thể phản đối hoặc đổi giá lấy dịch vụ chậm hơn, chất lượng thấp hơn. Không cải thiện giao hàng hay khiếu nại.",
+  s3_i_sup_ass:"Giá vốn tăng chủ yếu do giá đầu vào, không phải do cơ cấu sản phẩm hay sản lượng. Điều này chưa được xác nhận.",
+  s3_i_del:"Tối ưu giao hàng", s3_i_del_time:"3–4 tháng",
+  s3_i_del_sum:"Thiết kế lại tuyến giao, bố trí kho và quản lý nhà vận chuyển để khôi phục độ tin cậy giao hàng.",
+  s3_i_del_ben:"Nhắm vào việc giao hàng đúng hạn giảm (94% → 82%) và nhiều khả năng giảm khiếu nại. Bảo vệ quan hệ với khách hàng lớn.",
+  s3_i_del_risk:"Phụ thuộc vào đối tác vận chuyển và năng lực kho. Lợi ích đến dần trong vài tháng, tác động lên biên lợi nhuận là gián tiếp và chưa chắc chắn.",
+  s3_i_del_ass:"Phần lớn chậm trễ nằm trong tầm kiểm soát của Meridian (tuyến giao, kho), không chỉ do sự cố của nhà vận chuyển bên ngoài.",
+  s3_i_ret:"Chương trình giữ chân khách hàng", s3_i_ret_time:"1–2 tháng",
+  s3_i_ret_sum:"Khắc phục dịch vụ và quản lý khách hàng riêng cho các khách hàng lớn bị ảnh hưởng bởi lỗi dịch vụ.",
+  s3_i_ret_ben:"Nhanh và dễ thấy. Bảo vệ doanh thu hiện có trong khi các giải pháp vận hành phát huy tác dụng, và cho bộ phận Kinh doanh điều cụ thể để cam kết với khách hàng.",
+  s3_i_ret_risk:"Chỉ xử lý triệu chứng nếu không sửa giao hàng. Bồi hoàn và giảm giá có thể làm biên lợi nhuận giảm thêm.",
+  s3_i_ret_ass:"Khiếu nại tăng đang đặt doanh thu từ khách hàng hiện tại vào nguy cơ rời bỏ.",
+  s3_i_mkt:"Chiến dịch tiếp thị", s3_i_mkt_time:"1–3 tháng",
+  s3_i_mkt_sum:"Đẩy mạnh thương hiệu và khuyến mãi để tăng tốc doanh thu ở các kênh ưu tiên.",
+  s3_i_mkt_ben:"Có thể tăng doanh thu nhanh và giữ thị phần trước đối thủ.",
+  s3_i_mkt_risk:"Tăng trưởng hiện chưa chuyển thành lợi nhuận. Thêm sản lượng có thể gây áp lực lên khâu vận hành vốn đã giảm chất lượng, và khuyến mãi có thể bào mòn biên lợi nhuận.",
+  s3_i_mkt_ass:"Doanh số tăng thêm có biên lợi nhuận dương và bộ máy vận hành đáp ứng được sản lượng tăng.",
+  s3_i_aut:"Tự động hóa quy trình", s3_i_aut_time:"6–9 tháng",
+  s3_i_aut_sum:"Tự động hóa xử lý đơn hàng, lập hóa đơn và một phần hoạt động kho.",
+  s3_i_aut_ben:"Nhắm vào mức tăng chi phí hoạt động và có thể cải thiện độ tin cậy theo thời gian. Xây dựng năng lực cạnh tranh dài hạn.",
+  s3_i_aut_risk:"Hạng mục lớn và chậm nhất, có rủi ro tích hợp và áp dụng. Thời gian hoàn vốn nhiều khả năng vượt quá hai quý tới, và dùng phần lớn ngân sách.",
+  s3_i_aut_ass:"Chi phí hoạt động tăng do quy trình kém hiệu quả, không phải chi phí phát sinh một lần.",
+  s3_cmp_title:"So sánh đánh đổi", s3_cmp_init:"Sáng kiến", s3_cmp_cost:"Tỷ đồng", s3_cmp_speed:"Tốc độ tác động", s3_cmp_exec:"Rủi ro thực thi",
+  s3_cmp_margin:"Chi phí / biên", s3_cmp_service:"Dịch vụ", s3_cmp_growth:"Tăng trưởng",
+  s3_cmp_note:"Đây là đánh giá định tính từ các đề xuất, không phải dự báo. Không có tổ hợp nào được đánh dấu sẵn là đúng.",
+  s3_to_strategy:"Chọn định hướng chiến lược",
+  s3_strat_title:"Chọn và giải thích định hướng chiến lược",
+  s3_strat_intro:"Chọn định hướng mô tả đúng nhất kế hoạch của bạn, rồi giải thích qua bốn câu trả lời ngắn. Mỗi câu một hai câu là đủ.",
+  s3_total:"Tổng", s3_s_focus:"Trọng tâm:", s3_s_accepts:"Chấp nhận:", s3_s_not:"Không ưu tiên:",
+  s3_sA:"Ổn định vận hành trước", s3_sA_focus:"độ tin cậy giao hàng và hiệu quả vận hành; bảo vệ khách hàng hiện tại.", s3_sA_acc:"tăng trưởng chậm hơn trong hai quý tới.", s3_sA_not:"đầu tư tăng trưởng mạnh.",
+  s3_sB:"Bảo vệ doanh thu và quan hệ khách hàng", s3_sB_focus:"giữ chân khách hàng, khách hàng lớn và khắc phục lỗi dịch vụ.", s3_sB_acc:"chuyển đổi vận hành chậm hơn.", s3_sB_not:"dự án tự động hóa lớn.",
+  s3_sC:"Tăng trưởng chọn lọc và chuyển đổi", s3_sC_focus:"kết hợp sửa chữa vận hành với một khoản đầu tư tăng trưởng được chọn kỹ.", s3_sC_acc:"thực thi phức tạp hơn.", s3_sC_not:"làm mọi thứ cùng lúc.",
+  s3_archetype_note:"Đây là các hình mẫu chiến lược, không phải đáp án. Phương án nào cũng có thể đạt điểm cao nếu phân bổ và lập luận nhất quán với nó.",
+  s3_why_fit:"Vì sao định hướng này phù hợp với bằng chứng?", s3_why_fit_h:"Nêu các số liệu bạn dựa vào.",
+  s3_why_trade:"Bạn chấp nhận những đánh đổi nào?", s3_why_trade_h:"Điều gì trở nên tệ hơn, chậm hơn hoặc rủi ro hơn vì lựa chọn này?",
+  s3_why_not:"Bạn chủ động không ưu tiên điều gì?", s3_why_not_h:"Nêu rõ hạng mục bạn không cấp vốn và lý do.",
+  s3_why_ass:"Điều gì phải đúng để kế hoạch thành công?", s3_why_ass_h:"Nêu các giả định bạn sẽ kiểm chứng trước.",
+  s3_words:"{n} từ", s3_need_fields:"Chọn một định hướng và trả lời cả bốn câu hỏi (mỗi câu vài từ trở lên) để nộp.",
+  s3_submit_decision:"Nộp quyết định cho ExCo", s3_to_event:"Xem diễn biến mới",
+  s3_event_title:"Diễn biến mới", s3_event_intro:"Hai mươi phút sau khi bạn nộp, có hai tin nhắn mới. Hãy quyết định kế hoạch của bạn còn đứng vững không.",
+  s3_ev_from:"Giám đốc Kinh doanh", s3_ev_role:"Teams · vừa xong",
+  s3_ev_text:"Báo trước: một trong những khách hàng bán lẻ lớn nhất của chúng ta nói sẽ giảm sản lượng đặt hàng quý tới nếu độ tin cậy giao hàng không cải thiện. Họ muốn thấy một kế hoạch đáng tin trước thứ Sáu. Tôi chưa biết thực sự bao nhiêu sản lượng đang có rủi ro.",
+  s3_ev2_from:"Giám đốc Tài chính", s3_ev2_role:"Meridian Group · Tài chính", s3_ev2_time:"Hôm nay, 15:40",
+  s3_ev2_subject:"Re: khách hàng phàn nàn, ngân sách không đổi",
+  s3_ev2_body:"Ngân sách vẫn là 2 tỷ đồng. Nếu bạn muốn thay đổi phân bổ, hãy cho tôi biết bạn sẽ bỏ mục nào. Nếu giữ nguyên, hãy cho tôi biết chúng ta xử lý khách hàng này thế nào. Cách nào cũng được nếu lập luận vững.",
+  s3_your_decision:"Quyết định bạn đã nộp", s3_keep:"Giữ nguyên phân bổ", s3_keep_d:"Bảo vệ kế hoạch và giải thích cách bạn xử lý khách hàng.",
+  s3_adjust:"Điều chỉnh phân bổ", s3_adjust_d:"Cân đối lại trong cùng 2 tỷ đồng và giải thích bạn đã bỏ gì.",
+  s3_strategy_now:"Định hướng chiến lược sau cập nhật",
+  s3_reason_l:"Phản hồi của bạn gửi Tổng Giám đốc và Giám đốc Kinh doanh", s3_reason_h:"Bạn làm gì với khách hàng này và vì sao? Giữ nguyên kế hoạch cũng được nếu lập luận vững.",
+  s3_confirm_event:"Xác nhận phản hồi", s3_event_need:"Chọn giữ nguyên hoặc điều chỉnh và viết một phản hồi ngắn (ít nhất năm từ). Kế hoạch điều chỉnh phải nằm trong ngân sách.",
+  s3_cons_title:"Điều gì xảy ra tiếp theo", s3_cons_note:"Kết quả mang tính minh họa, cho thấy xu hướng có thể xảy ra, không phải kết quả chắc chắn.",
+  s3_cons_funded:"Kế hoạch của bạn đã cấp vốn cho tối ưu giao hàng. Bộ phận Kinh doanh có thể gửi khách hàng kế hoạch khắc phục có mốc thời gian, và khách hàng đồng ý giữ sản lượng đến kỳ đánh giá quý tới nếu thấy tiến triển.",
+  s3_cons_added:"Bạn đã chuyển ngân sách sang tối ưu giao hàng. Bộ phận Kinh doanh có thể cho khách hàng thấy một kế hoạch khắc phục có vốn, và khách hàng tạm giữ sản lượng. Các sáng kiến bị cắt sẽ bị hoãn.",
+  s3_cons_mitigated:"Không có giải pháp giao hàng nào được cấp vốn, nhưng bạn đã nêu cách quản lý khách hàng này và chấp nhận rủi ro một cách rõ ràng. Khách hàng giữ đơn hàng hiện tại và sẽ đánh giá lại sau sáu tuần. Rủi ro vẫn còn.",
+  s3_cons_exposed:"Không có giải pháp giao hàng được cấp vốn và không có kế hoạch rõ ràng cho khách hàng, nên khách hàng báo sẽ cắt đơn hàng tới. Bộ phận Kinh doanh đưa khách hàng này vào danh sách rủi ro.",
+  s3_cons_released:"Đã cắt để tài trợ cho thay đổi: {list}.",
+  s3_to_rec:"Viết đề xuất cho ban điều hành",
+  s3_rec_title:"Đề xuất cho ban điều hành", s3_rec_intro:"Một ghi chú ngắn cho ExCo. Định hướng và phân bổ được điền từ các quyết định của bạn. Hãy viết ngắn gọn: rõ ràng và cụ thể tốt hơn dài dòng.",
+  s3_rec_dir:"Định hướng chiến lược", s3_rec_alloc:"Phân bổ ngân sách",
+  s3_rec_impact:"3 · Tác động kinh doanh kỳ vọng", s3_rec_impact_h:"Điều gì sẽ thay đổi, khoảng khi nào? Tách kỳ vọng khỏi sự thật.",
+  s3_rec_risks:"4 · Rủi ro chính", s3_rec_risks_h:"Các rủi ro gắn với những gì bạn cấp vốn, và cách nhận biết sớm.",
+  s3_rec_actions:"5 · Hành động đầu tiên trong 30 ngày tới", s3_rec_actions_h:"Hai đến bốn bước cụ thể, mỗi bước một dòng.",
+  s3_rec_kpis:"6 · Chỉ số (KPI) cần theo dõi", s3_rec_kpis_h:"Hai đến bốn chỉ số cho thấy kế hoạch có hiệu quả hay không.",
+  s3_submit:"Nộp đề xuất", s3_rec_need:"Điền đủ bốn mục (mỗi mục vài từ trở lên) để nộp.",
+  s3_sum_kicker:"Hoàn thành Giai đoạn 3", s3_by_comp:"Điểm theo năng lực (chỉ báo học tập, 0–100)",
+  s3_r_align:"Phù hợp chiến lược với bằng chứng", s3_r_alloc:"Phân bổ nguồn lực và kỷ luật tài chính", s3_r_trade:"Nhận thức về đánh đổi",
+  s3_r_risk:"Đánh giá rủi ro và giả định", s3_r_adapt:"Thích ứng với thông tin mới", s3_r_clarity:"Độ rõ ràng của đề xuất",
+  s3_c_coh:"Phân bổ khớp với định hướng đã chọn", s3_c_evidence:"Dùng chính xác bằng chứng Giai đoạn 2", s3_c_kpi:"KPI theo dõi đúng những gì được cấp vốn", s3_c_causal:"Không có khẳng định nhân quả thiếu căn cứ",
+  s3_c_budget:"Tuân thủ ngân sách", s3_c_util:"Dùng ngân sách có chủ đích", s3_c_lever:"Bảo vệ biên lợi nhuận bằng đòn bẩy chi phí", s3_c_mkt:"Chi tiêu tăng trưởng có kỷ luật",
+  s3_c_trade:"Nêu một đánh đổi cụ thể", s3_c_notprio:"Nêu rõ điều không ưu tiên", s3_c_horizon:"Cân nhắc thời gian (ngắn hạn và dài hạn)",
+  s3_c_assume:"Nêu một giả định có thể kiểm chứng", s3_c_riskspec:"Rủi ro gắn với kế hoạch", s3_c_uncert:"Thừa nhận sự không chắc chắn hoặc cách kiểm chứng",
+  s3_c_relevant:"Phản hồi đúng vấn đề khách hàng và giao hàng", s3_c_action:"Đề xuất bước tiếp theo cụ thể", s3_c_cohere:"Phản hồi nhất quán với kế hoạch cuối cùng",
+  s3_c_clarity:"Đầy đủ, ngắn gọn và có cấu trúc",
+  s3_coh_none:"Chưa cấp vốn cho sáng kiến nào.",
+  s3_coh_A_full:"Phân bổ tập trung vận hành, không chi cho tăng trưởng, phù hợp với 'ổn định trước'.", s3_coh_A_part:"Nhất quán một phần: có khoản chi không khớp với 'ổn định trước'.", s3_coh_A_none:"Phân bổ không hỗ trợ 'ổn định trước'.",
+  s3_coh_B_full:"Giữ chân khách hàng cùng sửa giao hàng phù hợp với 'bảo vệ doanh thu và khách hàng'.", s3_coh_B_part:"Nhất quán một phần: bảo vệ khách hàng cần cả giữ chân và sửa dịch vụ, còn tự động hóa lớn thì mâu thuẫn.", s3_coh_B_none:"Không có khoản nào bảo vệ khách hàng.",
+  s3_coh_C_full:"Một giải pháp vận hành cùng một khoản tăng trưởng chọn lọc phù hợp với 'tăng trưởng chọn lọc và chuyển đổi'.", s3_coh_C_part:"Nhất quán một phần: giữ chân khách hàng mang tính phòng thủ, không phải yếu tố tăng trưởng mà định hướng này hàm ý.", s3_coh_C_none:"Tăng trưởng chọn lọc cần cả giải pháp vận hành và một khoản đầu tư tăng trưởng.",
+  s3_n_misstated:"Có số liệu không khớp dữ liệu Giai đoạn 2.", s3_n_ev_ok:"Nêu ít nhất hai chỉ số kèm số liệu.", s3_n_ev_few:"Hãy nêu ít nhất hai chỉ số kèm số liệu.",
+  s3_n_kpi_ok:"KPI đo đúng những gì sáng kiến nhắm tới.", s3_n_kpi_off:"KPI không theo dõi các sáng kiến bạn cấp vốn.", s3_n_kpi_few:"Nêu ít nhất hai KPI đo lường được.",
+  s3_n_causal:"Khẳng định một vấn đề vận hành là nguyên nhân đã được chứng minh của việc lợi nhuận giảm. Dữ liệu không cho thấy điều đó.", s3_n_nocausal:"Giữ các vấn đề vận hành ở mức bằng chứng và giả thuyết, không phải nguyên nhân đã chứng minh.",
+  s3_n_over:"Kế hoạch vượt 2 tỷ đồng nên không có điểm kỷ luật tài chính.", s3_n_util_ok:"Sử dụng phần lớn ngân sách.", s3_n_util_reserve:"Để lại một phần ngân sách kèm lý do dự phòng rõ ràng.", s3_n_util_low:"Để trống phần lớn ngân sách mà không giải thích.",
+  s3_n_lever_ok:"Có đòn bẩy chi phí cho vấn đề biên lợi nhuận.", s3_n_lever_no:"Kế hoạch và hành động đầu tiên không xử lý mức tăng chi phí.",
+  s3_n_mkt_ok:"Chi tiếp thị đi kèm kiểm tra biên lợi nhuận hoặc tỷ lệ chuyển đổi.", s3_n_mkt_no:"Có cấp vốn tiếp thị nhưng chưa thừa nhận rủi ro biên lợi nhuận.", s3_n_mkt_na:"Không có chi tiêu tăng trưởng cần giải thích.",
+  s3_n_trade_ok:"Nêu rõ điều bạn từ bỏ.", s3_n_trade_vague:"Hãy nói rõ điều gì chậm hơn, tệ hơn hoặc rủi ro hơn.",
+  s3_n_notprio_ok:"Nêu một sáng kiến không được cấp vốn và nhất quán.", s3_n_notprio_conflict:"Gọi một khoản bạn thực sự đã cấp vốn là 'không ưu tiên'.", s3_n_notprio_none:"Hãy nêu cụ thể sáng kiến bạn bỏ qua.",
+  s3_n_horizon_ok:"Có cân nhắc thời điểm và thời gian hoàn vốn.", s3_n_horizon_no:"Hãy thêm khi nào lợi ích xuất hiện (tuần, quý, lâu hơn).",
+  s3_n_assume_ok:"Nêu một điều kiện phải đúng, gắn với kế hoạch.", s3_n_assume_vague:"Hãy diễn đạt thành điều kiện kiểm chứng được (ví dụ: 'nếu giá vốn tăng chủ yếu do giá nhà cung cấp…').",
+  s3_n_risk_ok:"Nêu rủi ro gắn với những gì bạn cấp vốn.", s3_n_risk_generic:"Hãy làm rủi ro cụ thể hơn cho từng sáng kiến.",
+  s3_n_uncert_ok:"Nêu cách bạn kiểm chứng hoặc theo dõi.", s3_n_uncert_no:"Hãy nói cách bạn kiểm tra kế hoạch có hiệu quả hoặc kiểm chứng giả định.",
+  s3_n_rel_ok:"Phản hồi trực tiếp vấn đề khách hàng và độ tin cậy giao hàng.", s3_n_rel_no:"Hãy phản hồi cụ thể mối lo về giao hàng của khách hàng.",
+  s3_n_act_ok:"Có một bước cụ thể (cuộc gọi, kế hoạch, kiểm tra hoặc phân bổ lại).", s3_n_act_no:"Hãy thêm việc bạn sẽ làm và khi nào.",
+  s3_n_coh_del:"Kế hoạch cuối cùng có cấp vốn cho giao hàng nên phản hồi đáng tin cậy.", s3_n_coh_accept:"Bạn không cấp vốn cho giao hàng và đã chấp nhận hoặc giảm thiểu rủi ro một cách rõ ràng.", s3_n_coh_no:"Phản hồi không khớp với kế hoạch cuối cùng: không sửa giao hàng và không nêu cách giảm thiểu hay chấp nhận rủi ro.",
+  s3_n_nosubstance:"Không cộng điểm cho việc tránh lỗi khi phần giải thích không có bằng chứng, đánh đổi hay giả định.", s3_n_capped:"Giới hạn ở 1: phân bổ không có lập luận nào hỗ trợ.",
+  s3_n_cl_missing:"Một hoặc nhiều mục còn quá sơ sài.", s3_n_cl_long:"Một số câu trả lời quá dài. ExCo cần ngắn gọn.", s3_n_cl_actions:"Hãy liệt kê ít nhất hai hành động đầu tiên khác nhau.", s3_n_cl_ok:"Đầy đủ, ngắn gọn và có cấu trúc.",
+  s3_key_weak:"Điểm yếu chiến lược quan trọng nhất",
+  s3_weak_align:"Mối liên kết giữa bằng chứng, định hướng và những gì bạn cấp vốn là phần yếu nhất.",
+  s3_weak_alloc:"Ngân sách chưa được dùng với kỷ luật rõ ràng: vấn đề biên lợi nhuận, khoản để trống hoặc chi tăng trưởng cần lý do chặt chẽ hơn.",
+  s3_weak_trade:"Các đánh đổi chưa rõ ràng. ExCo cần thấy bạn từ bỏ điều gì, không chỉ điều bạn làm.",
+  s3_weak_risk:"Giả định và rủi ro còn chung chung, nên chưa rõ điều gì có thể khiến kế hoạch thất bại.",
+  s3_weak_adapt:"Phản hồi của bạn với tình huống khách hàng chưa gắn thông tin mới với kế hoạch.",
+  s3_weak_clarity:"Đề xuất khó triển khai: chưa đủ, quá dài hoặc thiếu các bước đầu tiên rõ ràng.",
+  s3_action_align:"Lần tới: viết một dòng cho mỗi khoản được cấp vốn, nêu nó xử lý số liệu nào, trước khi viết bất cứ điều gì khác.",
+  s3_action_alloc:"Lần tới: kiểm tra kế hoạch có xử lý vấn đề tài chính lớn nhất không, và giải thích mọi khoản để trống hay chi tăng trưởng.",
+  s3_action_trade:"Lần tới: hoàn thành câu 'Khi chọn điều này, chúng ta chấp nhận rằng…' và nêu điều bạn không cấp vốn.",
+  s3_action_risk:"Lần tới: với mỗi giả định, viết phép thử có thể chứng minh nó sai trong 30 ngày.",
+  s3_action_adapt:"Lần tới: khi có tin mới, nói rõ nó có thay đổi kế hoạch không, vì sao, và một hành động bạn sẽ làm.",
+  s3_action_clarity:"Lần tới: giới hạn mỗi mục trong hai dòng và tách các hành động đầu tiên thành từng dòng.",
+  s3_well:"Điều bạn làm tốt",
+  s3_good_align:"Định hướng, phân bổ và bằng chứng của bạn khớp với nhau.", s3_good_alloc:"Bạn dùng ngân sách có kỷ luật tài chính.", s3_good_trade:"Bạn nêu rõ các đánh đổi.",
+  s3_good_risk:"Bạn nêu giả định kiểm chứng được và rủi ro cụ thể.", s3_good_adapt:"Bạn xử lý tình huống khách hàng một cách nhất quán.", s3_good_clarity:"Đề xuất của bạn ngắn gọn và triển khai được.",
+  s3_stronger_text:"Một Quản trị viên tập sự giỏi gắn mỗi đồng ngân sách với một số liệu, tách điều đã biết (biên giảm 7,9 điểm %, giao hàng đúng hạn giảm 12 điểm %) khỏi điều đang giả định (vì sao điều đó xảy ra), và nói rõ kế hoạch hy sinh điều gì. Khi khách hàng phàn nàn, họ ước lượng mức rủi ro trước, rồi quyết định có thay đổi kế hoạch không, và trong cả hai trường hợp đều cho bộ phận Kinh doanh điều cụ thể để trả lời khách hàng.",
+  s3_model_title:"Một đề xuất tốt (không phải đáp án duy nhất)",
+  s3_model_text:"Định hướng: ổn định vận hành trước (A), bảo vệ khách hàng chủ chốt. Phân bổ: đàm phán nhà cung cấp 0,5 tỷ + tối ưu giao hàng 0,8 tỷ + giữ chân khách hàng 0,6 tỷ = 1,9 tỷ, giữ 0,1 tỷ dự phòng. Lý do: biên lợi nhuận giảm từ 15% xuống khoảng 7,1% trong khi giá vốn tăng 4,3 điểm % và giao hàng đúng hạn giảm 12 điểm %. Chúng ta chưa biết nguyên nhân, nên đầu tư vào các đòn bẩy xử lý từng tín hiệu và kiểm chứng được trong một quý. Đánh đổi: không tiếp thị hay tự động hóa trong nửa năm này, tăng trưởng chậm lại và chi phí hoạt động chỉ được xử lý một phần. Giả định: giá vốn tăng chủ yếu do giá đầu vào, phần lớn chậm trễ nằm trong tầm kiểm soát. Rủi ro: nhà cung cấp phản đối, năng lực vận chuyển. 30 ngày đầu: phân tích giá vốn theo nhà cung cấp, rà soát nguyên nhân chậm giao, gọi khắc phục với 10 khách hàng lớn nhất. KPI: biên lợi nhuận hoạt động, giá vốn trên doanh thu, giao hàng đúng hạn, khiếu nại, tỷ lệ giữ chân khách hàng lớn.",
+  s3_model_note:"Chiến lược B và C cũng có thể đạt điểm cao như vậy khi phân bổ, bằng chứng và đánh đổi nhất quán.",
+});
+
+/* ============================= Stage 3 — Strategic Decision-Making (data) ============================= */
+/* Figures are the Stage 2 data pack. Initiative effects are qualitative; any number shown is labelled illustrative. */
+const S3_BUDGET = 2.0;   // VND billion
+const S3_INITS = [
+  { id:"sup", cost:0.5, side:"cost",   targets:["cogs","margin"],               time:"s3_i_sup_time", risk:"med",  impact:"short" },
+  { id:"del", cost:0.8, side:"ops",    targets:["delivery","complaints"],       time:"s3_i_del_time", risk:"med",  impact:"mid" },
+  { id:"ret", cost:0.6, side:"growth", targets:["complaints","revenue"],        time:"s3_i_ret_time", risk:"low",  impact:"short" },
+  { id:"mkt", cost:1.0, side:"growth", targets:["revenue"],                     time:"s3_i_mkt_time", risk:"high", impact:"short" },
+  { id:"aut", cost:1.2, side:"cost",   targets:["opex","margin","delivery"],    time:"s3_i_aut_time", risk:"high", impact:"long" },
+];
+const S3_IDS = S3_INITS.map(i=>i.id);
+const S3_STRATS = ["A","B","C"];
+const S3_VIEWS = ["brief","allocate","strategy","event","recommend","summary"];
+const S3_VIEW_KEYS = { brief:"s3_v_brief", allocate:"s3_v_allocate", strategy:"s3_v_strategy", event:"s3_v_event", recommend:"s3_v_recommend", summary:"s3_v_summary" };
+const S3_WHY = ["fit","tradeoff","notprio","assume"];
+const S3_REC = ["impact","risks","actions","kpis"];
+const S3_RUBRIC = [
+  { id:"align",  max:4, comp:"comp_strategy" },
+  { id:"alloc",  max:3, comp:"comp_quant" },
+  { id:"trade",  max:3, comp:"comp_decision" },
+  { id:"risk",   max:2, comp:"comp_structure" },
+  { id:"adapt",  max:2, comp:"comp_lead" },
+  { id:"clarity",max:1, comp:"comp_comm" },
+];
+/* Bilingual keyword sets used by the transparent rules below. */
+const S3_RX = {
+  sup:/supplier|renegotiat|procure|purchas|sourcing|nhà cung cấp|đàm phán|thu mua/i,
+  del:/deliver|logistic|on-time|routing|carrier|fulfil|giao hàng|vận chuyển|logistics|đúng hạn/i,
+  ret:/retention|retain|key account|loyal|account management|giữ chân|khách hàng (lớn|trọng điểm|thân thiết|chủ chốt)|chăm sóc khách hàng/i,
+  mkt:/marketing|campaign|advertis|promotion|tiếp thị|quảng cáo|chiến dịch/i,
+  aut:/automat|process|digiti|system|tự động|quy trình|số hóa|hệ thống/i,
+  trade:/trade-?off|instead of|at the expense|rather than|accept|delay|postpone|slower|sacrific|give up|forgo|defer|not (fund|prioriti|invest)|đánh đổi|chấp nhận|hy sinh|trì hoãn|hoãn|chậm hơn|thay vì|bỏ qua|không (ưu tiên|đầu tư)/i,
+  horizon:/short[- ]term|long[- ]term|near[- ]term|quarter|months?|weeks?|year|payback|ngắn hạn|dài hạn|trung hạn|quý|tháng|tuần|năm|hoàn vốn/i,
+  assume:/assum|\bif\b|provided (that)?|depends on|only works if|must (hold|be true)|relies on|expect(s|ing)? that|giả định|giả sử|\bnếu\b|với điều kiện|phụ thuộc|chỉ hiệu quả khi|cần (phải )?đúng/i,
+  verify:/verif|validat|confirm|test|pilot|check|measure|milestone|checkpoint|review|monitor|data|xác minh|kiểm chứng|xác nhận|thử nghiệm|thí điểm|kiểm tra|đo lường|mốc|rà soát|theo dõi|dữ liệu/i,
+  riskGen:/execution|implement|timeline|overrun|adoption|capacity|resist|delay|thực thi|triển khai|tiến độ|vượt|năng lực|chậm|phản đối/i,
+  reserve:/reserve|contingency|hold back|keep .{0,12}(budget|funds)|unallocated|buffer|dự phòng|giữ lại|chưa phân bổ/i,
+  client:/client|customer|account|volume|order|khách|đơn hàng|sản lượng|hợp đồng/i,
+  action:/call|meet|commit|plan|date|sla|pilot|prioriti|dedicat|reassign|reallocat|shift|move|escalat|update|inform|negotiat|verif|confirm|size|quantif|gọi|gặp|cam kết|kế hoạch|ưu tiên|phân bổ lại|chuyển|báo cáo|cập nhật|thông báo|đàm phán|xác minh|xác nhận|định lượng/i,
+  accept:/accept|risk|trade-?off|monitor|mitigat|watch|chấp nhận|rủi ro|đánh đổi|theo dõi|giảm thiểu/i,
+  target:/target|goal|restore|back to|aim|reach|improve to|by \d|mục tiêu|đạt|về mức|khôi phục|nâng lên/i,
+  kpi:{ margin:/margin|biên/i, profit:/profit|lợi nhuận/i, cogs:/cogs|cost of goods|giá vốn|purchase cost|chi phí mua/i, opex:/opex|operating (expense|cost)|chi phí (hoạt động|vận hành)/i,
+        delivery:/deliver|on-time|otif|giao hàng|đúng hạn/i, complaints:/complain|nps|satisf|khiếu nại|hài lòng/i,
+        revenue:/revenue|sales|order volume|doanh thu|doanh số/i, retention:/retention|churn|repeat|giữ chân|tỷ lệ rời|mua lại/i },
+};
+const S3_RISK_RX = {
+  sup:/quality|pushback|push back|relationship|supply|switch|chất lượng|quan hệ|nguồn cung|phản ứng|phản đối/i,
+  del:/carrier|capacity|cost overrun|partner|outage|nhà vận chuyển|năng lực|đối tác|gián đoạn/i,
+  ret:/discount|margin|symptom|churn|give ?away|giảm giá|biên|triệu chứng|rời bỏ/i,
+  mkt:/margin|capacity|service|strain|conversion|unprofitable|biên|quá tải|dịch vụ|chuyển đổi|lỗ/i,
+  aut:/disrupt|adoption|overrun|complex|integration|payback|gián đoạn|áp dụng|vượt|phức tạp|tích hợp|hoàn vốn/i,
+};
+
+const S3_DEFAULT = {
+  view:"brief", phase:"brief", elapsed:0,
+  alloc:{}, strategy:null, why:{ fit:"", tradeoff:"", notprio:"", assume:"" },
+  initial:null,            // snapshot { alloc, strategy } taken when the first decision is submitted
+  event:{ delivered:false, at:null, mode:null, alloc:null, strategy:null, reason:"", confirmed:false },
+  rec:{ impact:"", risks:"", actions:"", kpis:"" },
+  completed:false, score:null, duration:0, xpAwarded:false, xpInfo:null,
+};
+function s3(){ return state.stage3; }
+function normalizeStage3(raw){
+  const d = structuredClone(S3_DEFAULT), src = (raw && typeof raw==="object") ? raw : {};
+  const st = Object.assign(d, src);
+  st.why = Object.assign(structuredClone(S3_DEFAULT.why), src.why||{});
+  st.rec = Object.assign(structuredClone(S3_DEFAULT.rec), src.rec||{});
+  st.event = Object.assign(structuredClone(S3_DEFAULT.event), src.event||{});
+  st.alloc = (src.alloc && typeof src.alloc==="object") ? src.alloc : {};
+  if(!S3_VIEWS.includes(st.view)) st.view = "brief";
+  if(!S3_VIEWS.includes(st.phase)) st.phase = "brief";
+  return st;
+}
+
+/* ============================= Stage 3 — budget helpers ============================= */
+function s3Picked(alloc){ return S3_IDS.filter(id=>alloc && alloc[id]); }
+function s3Spend(alloc){ return round2(s3Picked(alloc).reduce((a,id)=>a+S3_INITS.find(i=>i.id===id).cost, 0)); }
+function s3Over(alloc){ return s3Spend(alloc) > S3_BUDGET + 1e-9; }
+function s3FinalAlloc(){ const st = s3(); return st.event.confirmed && st.event.mode==="adjust" && st.event.alloc ? st.event.alloc : (st.initial ? st.initial.alloc : st.alloc); }
+function s3FinalStrategy(){ const st = s3(); return st.event.confirmed && st.event.strategy ? st.event.strategy : (st.initial ? st.initial.strategy : st.strategy); }
+function fmtBn(v){ return fmtNum(round2(v)) + " " + t('s3_bn'); }
+
+/* ============================= Stage 3 — scoring (rule-based, deterministic) ============================= */
+function s3W(txt){ return s2Words(txt); }
+/* Stage 2 figure checks, ignoring budget amounts (0.8B, 2 tỷ) and stated targets, which are not historical figures. */
+function s3Evidence(txt){
+  const clean = (txt||"").replace(/(vnd\s*)?\d+(?:[.,]\d+)?\s*(b\b|bn\b|billion|tỷ)/gi, " ")
+    .split(/[;\n]+|\.(?=\s|$)|,\s+/).filter(cl=>!S3_RX.target.test(cl)).join(". ");
+  const a = s2Analyze(clean);
+  return { metrics:Object.keys(a.metricsUsed).filter(k=>k!=="cost"), figs:a.known.length, misstated:a.misstated };
+}
+/* An unsupported causal claim: a certain-sounding sentence that blames an operational factor for the profit/margin fall. */
+function s3CausalClaim(txt){
+  return (txt||"").split(/[!?\n]+|\.(?=\s|$)/).some(se=>RX.certain.test(se) && RX.opFactor.test(se) && RX.profit.test(se) && !RX.hedge.test(se));
+}
+function s3Coherence(strat, alloc){
+  const p = s3Picked(alloc), has = id=>p.includes(id), spend = s3Spend(alloc) || 1;
+  const ops = ["sup","del","aut"].filter(has), opsShare = ops.reduce((a,id)=>a+S3_INITS.find(i=>i.id===id).cost,0)/spend;
+  if(!p.length) return { v:0, k:"s3_coh_none" };
+  if(strat==="A"){
+    if(!has("mkt") && (has("del")||has("aut")) && opsShare>=0.6) return { v:1, k:"s3_coh_A_full" };
+    if(ops.length && opsShare>=0.5) return { v:0.5, k:"s3_coh_A_part" };
+    return { v:0, k:"s3_coh_A_none" };
+  }
+  if(strat==="B"){
+    if(has("ret") && has("del") && !has("aut")) return { v:1, k:"s3_coh_B_full" };
+    if(has("ret") || has("del")) return { v:0.5, k:"s3_coh_B_part" };
+    return { v:0, k:"s3_coh_B_none" };
+  }
+  if(strat==="C"){
+    if(ops.length && has("mkt")) return { v:1, k:"s3_coh_C_full" };
+    if(ops.length && has("ret")) return { v:0.5, k:"s3_coh_C_part" };
+    return { v:0, k:"s3_coh_C_none" };
+  }
+  return { v:0, k:"s3_coh_none" };
+}
+function s3KpiHits(txt){ return Object.entries(S3_RX.kpi).filter(([,rx])=>rx.test(txt||"")).map(([k])=>k); }
+function s3Score(){
+  const st = s3(), alloc = s3FinalAlloc(), strat = s3FinalStrategy(), p = s3Picked(alloc), spend = s3Spend(alloc);
+  const W = st.why, R = st.rec, E = st.event, all = [W.fit, W.tradeoff, W.notprio, W.assume, R.impact, R.risks, R.actions, R.kpis].join("\n");
+  const out = {};
+  const crit = (id, list) => { const pts = round2(list.reduce((a,x)=>a+x.pts,0)); out[id] = { pts, list }; };
+  const item = (k, pts, max, note) => ({ k, pts:round2(pts), max, ok: pts>=max-0.001, note });
+
+  // 1. Strategic alignment with evidence (4)
+  const coh = s3Coherence(strat, alloc);
+  const ev = s3Evidence(W.fit);
+  let evPts = ev.metrics.length>=2 && ev.figs>=1 ? 1 : ev.metrics.length>=1 ? 0.5 : 0;
+  if(ev.misstated.length) evPts = Math.min(evPts, 0.25);
+  const kpis = s3KpiHits(R.kpis), targets = new Set(p.flatMap(id=>S3_INITS.find(i=>i.id===id).targets).concat(["margin","profit"]));
+  const kpiPts = kpis.length>=2 && kpis.some(k=>targets.has(k) || (k==="retention" && p.includes("ret"))) ? 0.75 : kpis.length ? 0.35 : 0;
+  const causal = s3CausalClaim([W.fit, W.tradeoff, R.impact].join("\n"));
+  crit("align", [
+    item("s3_c_coh", coh.v*1.5, 1.5, coh.k),
+    item("s3_c_evidence", evPts, 1, ev.misstated.length ? "s3_n_misstated" : ev.metrics.length>=2 ? "s3_n_ev_ok" : "s3_n_ev_few"),
+    item("s3_c_kpi", kpiPts, 0.75, kpis.length>=2 ? (kpiPts>=0.75?"s3_n_kpi_ok":"s3_n_kpi_off") : "s3_n_kpi_few"),
+    item("s3_c_causal", causal ? 0 : 0.75, 0.75, causal ? "s3_n_causal" : "s3_n_nocausal"),
+  ]);
+
+  // 2. Resource allocation and financial discipline (3)
+  const over = s3Over(alloc) || (st.initial && s3Over(st.initial.alloc));
+  const reserveTxt = S3_RX.reserve.test(all);
+  let util = spend>=1.5 ? 1 : spend>=1.1 ? (reserveTxt ? 1 : 0.5) : (reserveTxt && spend>0 ? 0.5 : 0);
+  const lever = p.includes("sup") || p.includes("aut") || S3_RX.sup.test(R.actions) || /cost|chi phí|giá vốn/i.test(R.actions) ? 1 : 0;
+  const mktOk = !p.includes("mkt") || /margin|profit|conversion|unprofitable|biên|lợi nhuận|chuyển đổi/i.test([W.assume, R.risks].join(" ")) ? 1 : 0;
+  crit("alloc", over ? [ item("s3_c_budget", 0, 3, "s3_n_over") ] : [
+    item("s3_c_util", util, 1, spend>=1.5 ? "s3_n_util_ok" : reserveTxt ? "s3_n_util_reserve" : "s3_n_util_low"),
+    item("s3_c_lever", lever, 1, lever ? "s3_n_lever_ok" : "s3_n_lever_no"),
+    item("s3_c_mkt", mktOk, 1, p.includes("mkt") ? (mktOk ? "s3_n_mkt_ok" : "s3_n_mkt_no") : "s3_n_mkt_na"),
+  ]);
+
+  // 3. Trade-off awareness (3)
+  const tradeNamed = S3_RX.trade.test(W.tradeoff) && s3W(W.tradeoff)>=6;
+  const unfunded = S3_IDS.filter(id=>!p.includes(id)), funded = p;
+  const namesUnf = unfunded.some(id=>S3_RX[id].test(W.notprio)) || (unfunded.includes("mkt") && /growth|tăng trưởng/i.test(W.notprio));
+  const namesFunded = funded.filter(id=>S3_RX[id].test(W.notprio) && !/(scale|expand|mở rộng)/i.test(W.notprio));
+  const notPts = namesUnf && !namesFunded.length ? 1 : namesUnf ? 0.5 : 0;
+  const horizon = S3_RX.horizon.test(W.tradeoff + " " + W.fit + " " + W.notprio);
+  crit("trade", [
+    item("s3_c_trade", tradeNamed ? 1 : s3W(W.tradeoff)>=6 ? 0.5 : 0, 1, tradeNamed ? "s3_n_trade_ok" : "s3_n_trade_vague"),
+    item("s3_c_notprio", notPts, 1, notPts>=1 ? "s3_n_notprio_ok" : namesFunded.length ? "s3_n_notprio_conflict" : "s3_n_notprio_none"),
+    item("s3_c_horizon", horizon ? 1 : 0, 1, horizon ? "s3_n_horizon_ok" : "s3_n_horizon_no"),
+  ]);
+
+  // 4. Risk and assumption evaluation (2)
+  const assumeOk = S3_RX.assume.test(W.assume) && (s3KpiHits(W.assume).length || p.some(id=>S3_RX[id].test(W.assume)) || S3_RX.client.test(W.assume));
+  const riskSpecific = p.some(id=>S3_RISK_RX[id].test(R.risks));
+  const uncertain = S3_RX.verify.test(R.risks + " " + W.assume + " " + R.actions) || RX.hedge.test(W.assume + " " + R.risks);
+  crit("risk", [
+    item("s3_c_assume", assumeOk ? 1 : s3W(W.assume)>=5 ? 0.5 : 0, 1, assumeOk ? "s3_n_assume_ok" : "s3_n_assume_vague"),
+    item("s3_c_riskspec", riskSpecific ? 0.5 : S3_RX.riskGen.test(R.risks) ? 0.25 : 0, 0.5, riskSpecific ? "s3_n_risk_ok" : "s3_n_risk_generic"),
+    item("s3_c_uncert", uncertain ? 0.5 : 0, 0.5, uncertain ? "s3_n_uncert_ok" : "s3_n_uncert_no"),
+  ]);
+
+  // 5. Adaptability to new information (2) — keeping or changing can both score fully
+  const reason = E.reason||"", rw = s3W(reason);
+  const delFinal = p.includes("del"), delBefore = st.initial ? s3Picked(st.initial.alloc).includes("del") : false;
+  const relevant = rw>=5 && S3_RX.client.test(reason) && (S3_RX.del.test(reason) || /reliab|tin cậy/i.test(reason));
+  const concrete = rw>=5 && S3_RX.action.test(reason);
+  const coherent = rw>=5 && ((delFinal && !(delBefore && !delFinal)) || (!delFinal && S3_RX.accept.test(reason)));
+  crit("adapt", [
+    item("s3_c_relevant", relevant ? 0.75 : 0, 0.75, relevant ? "s3_n_rel_ok" : "s3_n_rel_no"),
+    item("s3_c_action", concrete ? 0.75 : 0, 0.75, concrete ? "s3_n_act_ok" : "s3_n_act_no"),
+    item("s3_c_cohere", coherent ? 0.5 : 0, 0.5, coherent ? (delFinal ? "s3_n_coh_del" : "s3_n_coh_accept") : "s3_n_coh_no"),
+  ]);
+
+  // 6. Clarity of recommendation (1) — concise and structured beats long
+  const lens = S3_REC.map(k=>s3W(R[k])), total = lens.reduce((a,x)=>a+x,0);
+  const filled = lens.every(n=>n>=3), concise = lens.every(n=>n<=70) && total<=240;
+  const actionsN = (R.actions||"").split(/\n|;|•|(?:^|\s)\d+[.)]\s|,\s+(?=[A-ZÀ-Ỹa-zà-ỹ])/).map(x=>x.trim()).filter(x=>s3W(x)>=2).length;
+  const proseOk = s2Analyze(R.impact).prose || s3W(R.impact)<=12;
+  let cl = (filled ? 0.5 : 0) + (actionsN>=2 ? 0.25 : 0) + (concise && proseOk ? 0.25 : 0);
+  crit("clarity", [ item("s3_c_clarity", cl, 1, !filled ? "s3_n_cl_missing" : !concise ? "s3_n_cl_long" : actionsN<2 ? "s3_n_cl_actions" : "s3_n_cl_ok") ]);
+
+  // Substance gate: points for "avoiding mistakes" (no causal claim, no growth spend to justify, budget use) need reasoning behind them.
+  const noSubstance = evPts===0 && out.trade.list[0].pts===0 && out.risk.list[0].pts===0;
+  if(noSubstance){
+    out.align.list[3] = item("s3_c_causal", 0, 0.75, "s3_n_nosubstance");
+    out.align.pts = round2(out.align.list.reduce((a,x)=>a+x.pts,0));
+    if(out.alloc.pts>1){ out.alloc.capped = true; out.alloc.pts = 1; }
+  }
+  const total15 = round2(S3_RUBRIC.reduce((a,r)=>a+Math.min(r.max, out[r.id].pts),0));
+  return { total:total15, parts:out, spend, strat, picked:p, over };
+}
+
+/* ============================= Stage 3 — views ============================= */
+function s3Stepper(){
+  const st = s3(), reached = S3_VIEWS.indexOf(st.phase);
+  return `<nav class="s2-steps" aria-label="${t('stage')} 3">${S3_VIEWS.map((v,i)=>{
+    const cls = v===st.view ? "on" : (i<reached || st.completed) ? "done" : i===reached ? "next" : "todo";
+    return `<button class="s2-step ${cls}" data-s3-view="${v}" ${i<=reached?"":"disabled"}><span>${i===5?"★":i===0?"◆":i}</span>${t(S3_VIEW_KEYS[v])}</button>`;
+  }).join("")}</nav>`;
+}
+function s3Header(){
+  const st = s3();
+  return `<div class="s2-head">
+    <div class="s2-head-main"><span class="s2-kicker">${t('s3_kicker')}</span><h3>${t('stage3_name')}</h3>
+      <div class="s2-meta"><span class="chip chip-diff diff-adv">${t('diff_adv')}</span><span>${t('s3_meta_duration')}</span><span>${t('s3_meta_points')}</span></div></div>
+    <div class="s2-head-side"><div class="s2-clock"><span class="s2-clock-dot ${st.completed?'':'live'}"></span><span>${t('s2_elapsed')}</span><strong id="s3Elapsed">${fmtTime(st.completed ? st.duration : st.elapsed)}</strong><em>${t('s3_target')}</em></div></div>
+  </div>
+  <p class="s2-mode-note">${t('s3_rule_note')}</p>`;
+}
+function s3Kpis(){
+  const k = [["s3_k_rev","+12%","s2_up","bad0"],["s3_k_op","−46.7%","s2_down","bad"],["s3_k_margin","15% → 7.14%","s2_down","bad"],["s3_k_compl","420 → 610","s2_up","bad"],["s3_k_otd","94% → 82%","s2_down","bad"]];
+  return `<div class="s3-kpis">${k.map(([l,v,d,c])=>`<div class="s2-kpi ${c==="bad0"?'good':'bad'}"><span class="s2-kpi-label">${t(l)}</span><strong>${v}</strong><span class="s2-kpi-delta">${t('s3_q_vs')}</span></div>`).join("")}</div>`;
+}
+function s3ViewBrief(){
+  const st = s3();
+  return `<section class="s2-panel">
+    ${mailCard({ from:"s3_mail_from", role:"s3_mail_role", time:"s3_mail_time", subject:"s3_mail_subject", body:"s3_mail_body", attach:["s3_mail_att1","s3_mail_att2"], invite:"s3_mail_invite" })}
+    <h4 class="s2-sub">${t('s3_situation')}</h4>
+    <p class="muted">${t('s3_situation_text')}</p>
+    ${s3Kpis()}
+    <div class="s3-fax">
+      <div class="s3-fax-col fact"><span class="s3-tag">${t('s3_fact')}</span><ul>${[1,2,3].map(n=>`<li>${t('s3_fact'+n)}</li>`).join("")}</ul></div>
+      <div class="s3-fax-col hyp"><span class="s3-tag">${t('s3_assumption')}</span><ul>${[1,2].map(n=>`<li>${t('s3_assump'+n)}</li>`).join("")}</ul></div>
+      <div class="s3-fax-col fc"><span class="s3-tag">${t('s3_forecast')}</span><ul>${[1].map(n=>`<li>${t('s3_fc'+n)}</li>`).join("")}</ul></div>
+    </div>
+    <div class="s3-constraints">
+      <div><span>${t('s3_budget_l')}</span><strong>${fmtBn(S3_BUDGET)}</strong></div>
+      <div><span>${t('s3_deadline_l')}</span><strong>${t('s3_deadline')}</strong></div>
+      <div><span>${t('s3_deliver_l')}</span><strong>${t('s3_deliver')}</strong></div>
+    </div>
+    <div class="s2-actions"><button class="btn btn-primary btn-lg" data-s3-go="allocate">${st.phase==="brief"?t('s3_open_portfolio'):t('s2_resume')}</button></div>
+  </section>`;
+}
+function s3Meter(alloc){
+  const spend = s3Spend(alloc), over = spend > S3_BUDGET + 1e-9, rem = round2(S3_BUDGET - spend);
+  return `<div class="s3-meter ${over?'over':''}" id="s3Meter" aria-live="polite">
+    <div class="s3-meter-top"><span>${t('s3_allocated')} <b>${fmtBn(spend)}</b> / ${fmtBn(S3_BUDGET)}</span>
+      <span class="s3-rem">${over ? tf('s3_over',{n:fmtBn(-rem)}) : tf('s3_remaining',{n:fmtBn(rem)})}</span></div>
+    <div class="s3-meter-bar"><span style="width:${Math.min(100, spend/S3_BUDGET*100)}%"></span>${s3Picked(alloc).map(id=>`<i class="seg-${id}" style="width:${S3_INITS.find(x=>x.id===id).cost/S3_BUDGET*100}%"></i>`).join("")}</div>
+    ${over ? `<p class="s3-over-msg">${t('s3_over_msg')}</p>` : ""}
+  </div>`;
+}
+function s3InitCard(it, alloc, locked, attr){
+  const on = !!alloc[it.id], wouldOver = !on && s3Spend(alloc)+it.cost > S3_BUDGET + 1e-9;
+  return `<article class="s3-init ${on?'on':''} ${wouldOver?'warn':''}">
+    <div class="s3-init-head">
+      <div><h4>${t('s3_i_'+it.id)}</h4><span class="s3-cost">${fmtBn(it.cost)}</span></div>
+      <button class="s3-toggle" ${attr}="${it.id}" aria-pressed="${on}" ${locked?"disabled":""}>${on ? "✓ "+t('s3_funded') : t('s3_fund')}</button>
+    </div>
+    <p class="s3-init-sum">${t('s3_i_'+it.id+'_sum')}</p>
+    <div class="s3-init-tags"><span>⏱ ${t(it.time)}</span><span class="r-${it.risk}">${t('s3_risk_'+it.risk)}</span><span>${t('s3_addresses')}: ${it.targets.map(x=>t('s3_t_'+x)).join(", ")}</span></div>
+    ${wouldOver ? `<p class="s3-warn">${tf('s3_would_over',{n:fmtBn(s3Spend(alloc)+it.cost-S3_BUDGET)})}</p>` : ""}
+    <details class="s3-det"><summary>${t('s3_details')}</summary>
+      <dl><dt>${t('s3_benefits')}</dt><dd>${t('s3_i_'+it.id+'_ben')}</dd>
+      <dt>${t('s3_risks')}</dt><dd>${t('s3_i_'+it.id+'_risk')}</dd>
+      <dt>${t('s3_assumptions')}</dt><dd>${t('s3_i_'+it.id+'_ass')}</dd></dl>
+    </details>
+  </article>`;
+}
+function s3Compare(){
+  const dots = n => "●".repeat(n) + "○".repeat(3-n);
+  const row = it => ({ speed: it.impact==="short"?3:it.impact==="mid"?2:1, risk: it.risk==="low"?1:it.risk==="med"?2:3 });
+  return `<div class="scroll"><table class="s2-table s3-compare"><thead><tr><th>${t('s3_cmp_init')}</th><th>${t('s3_cmp_cost')}</th><th>${t('s3_cmp_speed')}</th><th>${t('s3_cmp_exec')}</th><th>${t('s3_cmp_margin')}</th><th>${t('s3_cmp_service')}</th><th>${t('s3_cmp_growth')}</th></tr></thead>
+    <tbody>${S3_INITS.map(it=>{ const r = row(it); const has = k=>it.targets.includes(k);
+      return `<tr><td>${t('s3_i_'+it.id)}</td><td>${fmtNum(it.cost)}</td><td class="dots">${dots(r.speed)}</td><td class="dots">${dots(r.risk)}</td>
+        <td>${has("margin")||has("cogs")||has("opex")?"✓":"—"}</td><td>${has("delivery")||has("complaints")?"✓":"—"}</td><td>${has("revenue")?"✓":"—"}</td></tr>`; }).join("")}</tbody></table></div>
+    <p class="s2-note">${t('s3_cmp_note')}</p>`;
+}
+function s3ViewAllocate(){
+  const st = s3(), locked = !!st.initial, alloc = locked ? st.initial.alloc : st.alloc;
+  const can = s3Picked(alloc).length && !s3Over(alloc);
+  return `<section class="s2-panel">
+    <h3 class="s2-part-title">${t('s3_alloc_title')}</h3>
+    <p class="muted">${t('s3_alloc_intro')}</p>
+    ${locked ? `<p class="s2-mode-note on">${t('s3_alloc_locked')}</p>` : ""}
+    <div class="s3-sticky">${s3Meter(alloc)}</div>
+    <div class="s3-inits">${S3_INITS.map(it=>s3InitCard(it, alloc, locked || st.completed, "data-s3-fund")).join("")}</div>
+    <h4 class="s2-sub">${t('s3_cmp_title')}</h4>
+    ${s3Compare()}
+    <div class="s2-actions">
+      <button class="btn btn-secondary" data-s3-go="brief">&larr; ${t('s3_v_brief')}</button>
+      <button class="btn btn-primary btn-lg" data-s3-go="strategy" ${can||locked?"":"disabled"}>${t('s3_to_strategy')}</button>
+    </div>
+    ${!can && !locked ? `<p class="s2-note">${s3Over(alloc) ? t('s3_over_msg') : t('s3_pick_one')}</p>` : ""}
+  </section>`;
+}
+function s3StratCard(k, sel, attr, disabled){
+  return `<button class="s3-strat ${sel===k?'on':''}" ${attr}="${k}" aria-pressed="${sel===k}" ${disabled?"disabled":""}>
+    <span class="s3-strat-k">${k}</span><strong>${t('s3_s'+k)}</strong>
+    <ul><li><b>${t('s3_s_focus')}</b> ${t('s3_s'+k+'_focus')}</li><li><b>${t('s3_s_accepts')}</b> ${t('s3_s'+k+'_acc')}</li><li><b>${t('s3_s_not')}</b> ${t('s3_s'+k+'_not')}</li></ul>
+  </button>`;
+}
+function s3Field(id, labelKey, hintKey, val, disabled, rows){
+  const w = s3W(val);
+  return `<label class="s3-field"><span class="s3-field-l">${t(labelKey)}</span><span class="s3-field-h">${t(hintKey)}</span>
+    <textarea id="${id}" class="reasoning-box s3-ta" rows="${rows||2}" ${disabled?"disabled":""} data-s3-text="${id}">${esc(val)}</textarea>
+    <span class="s3-wc ${w>70?'long':''}" data-wc-for="${id}">${tf('s3_words',{n:w})}</span></label>`;
+}
+function s3ViewStrategy(){
+  const st = s3(), locked = !!st.initial, sel = locked ? st.initial.strategy : st.strategy;
+  const ready = sel && S3_WHY.every(k=>s3W(st.why[k])>=3);
+  return `<section class="s2-panel">
+    <h3 class="s2-part-title">${t('s3_strat_title')}</h3>
+    <p class="muted">${t('s3_strat_intro')}</p>
+    <div class="s3-alloc-chips">${s3Picked(locked?st.initial.alloc:st.alloc).map(id=>`<span class="chip">${t('s3_i_'+id)} · ${fmtNum(S3_INITS.find(i=>i.id===id).cost)}</span>`).join("")}<span class="chip chip-total">${t('s3_total')} ${fmtBn(s3Spend(locked?st.initial.alloc:st.alloc))}</span></div>
+    <div class="s3-strats">${S3_STRATS.map(k=>s3StratCard(k, sel, "data-s3-strat", locked)).join("")}</div>
+    <p class="s2-note">${t('s3_archetype_note')}</p>
+    <div class="s3-fields">
+      ${s3Field("s3fit","s3_why_fit","s3_why_fit_h", st.why.fit, locked)}
+      ${s3Field("s3tradeoff","s3_why_trade","s3_why_trade_h", st.why.tradeoff, locked)}
+      ${s3Field("s3notprio","s3_why_not","s3_why_not_h", st.why.notprio, locked)}
+      ${s3Field("s3assume","s3_why_ass","s3_why_ass_h", st.why.assume, locked)}
+    </div>
+    <div class="s2-actions">
+      <button class="btn btn-secondary" data-s3-go="allocate">&larr; ${t('s3_v_allocate')}</button>
+      ${locked ? `<button class="btn btn-primary btn-lg" data-s3-go="event">${t('s3_to_event')}</button>`
+               : `<button class="btn btn-primary btn-lg" id="s3SubmitDecision" ${ready?"":"disabled"}>${t('s3_submit_decision')}</button>`}
+    </div>
+    ${!locked && !ready ? `<p class="s2-note">${t('s3_need_fields')}</p>` : ""}
+  </section>`;
+}
+function s3Consequence(){
+  const st = s3(), p = s3Picked(s3FinalAlloc()), del = p.includes("del"), changed = st.event.mode==="adjust";
+  const accept = S3_RX.accept.test(st.event.reason||"");
+  const k = del ? (changed && !s3Picked(st.initial.alloc).includes("del") ? "s3_cons_added" : "s3_cons_funded") : accept ? "s3_cons_mitigated" : "s3_cons_exposed";
+  const released = changed ? s3Picked(st.initial.alloc).filter(id=>!p.includes(id)) : [];
+  return `<div class="s3-cons ${del||accept?'ok':'warn'}"><span class="s2-kicker">${t('s3_cons_title')}</span><p>${t(k)}</p>
+    ${released.length ? `<p>${tf('s3_cons_released',{list:released.map(id=>t('s3_i_'+id)).join(", ")})}</p>`:""}
+    <p class="s2-note">${t('s3_cons_note')}</p></div>`;
+}
+function s3ViewEvent(){
+  const st = s3(), E = st.event, done = E.confirmed || st.completed;
+  const work = E.mode==="adjust" ? (E.alloc || Object.assign({}, st.initial.alloc)) : st.initial.alloc;
+  const canConfirm = E.mode && s3W(E.reason)>=5 && !(E.mode==="adjust" && (s3Over(work) || !s3Picked(work).length));
+  return `<section class="s2-panel">
+    <h3 class="s2-part-title">${t('s3_event_title')}</h3>
+    <p class="muted">${t('s3_event_intro')}</p>
+    ${chatPing("s3_ev_from","s3_ev_role","s3_ev_text")}
+    ${mailCard({ from:"s3_ev2_from", role:"s3_ev2_role", time:"s3_ev2_time", subject:"s3_ev2_subject", body:"s3_ev2_body" })}
+    <div class="s3-current"><span class="s2-kicker">${t('s3_your_decision')}</span>
+      <p><strong>${t('s3_s'+st.initial.strategy)}</strong> · ${s3Picked(st.initial.alloc).map(id=>t('s3_i_'+id)).join(", ")} · ${fmtBn(s3Spend(st.initial.alloc))}</p></div>
+    <div class="s3-choice" role="radiogroup">
+      <button class="s3-choice-b ${E.mode==="keep"?'on':''}" data-s3-mode="keep" ${done?"disabled":""} aria-pressed="${E.mode==="keep"}"><strong>${t('s3_keep')}</strong><span>${t('s3_keep_d')}</span></button>
+      <button class="s3-choice-b ${E.mode==="adjust"?'on':''}" data-s3-mode="adjust" ${done?"disabled":""} aria-pressed="${E.mode==="adjust"}"><strong>${t('s3_adjust')}</strong><span>${t('s3_adjust_d')}</span></button>
+    </div>
+    ${E.mode==="adjust" ? `<div class="s3-adjust">
+      <div class="s3-sticky">${s3Meter(work)}</div>
+      <div class="s3-inits compact">${S3_INITS.map(it=>s3InitCard(it, work, done, "data-s3-efund")).join("")}</div>
+      <h4 class="s2-sub">${t('s3_strategy_now')}</h4>
+      <div class="s3-strat-pills">${S3_STRATS.map(k=>`<button class="filter-pill ${(E.strategy||st.initial.strategy)===k?'active':''}" data-s3-estrat="${k}" ${done?"disabled":""}>${k} · ${t('s3_s'+k)}</button>`).join("")}</div>
+    </div>` : ""}
+    ${E.mode ? s3Field("s3reason","s3_reason_l","s3_reason_h", E.reason, done, 3) : ""}
+    ${done ? s3Consequence() : ""}
+    <div class="s2-actions">
+      ${done ? `<button class="btn btn-primary btn-lg" data-s3-go="recommend">${t('s3_to_rec')}</button>`
+             : `<button class="btn btn-primary btn-lg" id="s3ConfirmEvent" ${canConfirm?"":"disabled"}>${t('s3_confirm_event')}</button>`}
+    </div>
+    ${!done && !canConfirm ? `<p class="s2-note">${t('s3_event_need')}</p>`:""}
+  </section>`;
+}
+function s3ViewRecommend(){
+  const st = s3(), done = st.completed, alloc = s3FinalAlloc(), strat = s3FinalStrategy();
+  const ready = S3_REC.every(k=>s3W(st.rec[k])>=3);
+  return `<section class="s2-panel">
+    <h3 class="s2-part-title">${t('s3_rec_title')}</h3>
+    <p class="muted">${t('s3_rec_intro')}</p>
+    <div class="s3-memo">
+      <div class="s3-memo-row"><span>1 · ${t('s3_rec_dir')}</span><strong>${strat ? strat+" · "+t('s3_s'+strat) : "—"}</strong></div>
+      <div class="s3-memo-row"><span>2 · ${t('s3_rec_alloc')}</span><strong>${s3Picked(alloc).map(id=>`${t('s3_i_'+id)} (${fmtNum(S3_INITS.find(i=>i.id===id).cost)})`).join(" · ")} = ${fmtBn(s3Spend(alloc))}</strong></div>
+      ${s3Field("s3impact","s3_rec_impact","s3_rec_impact_h", st.rec.impact, done)}
+      ${s3Field("s3risks","s3_rec_risks","s3_rec_risks_h", st.rec.risks, done)}
+      ${s3Field("s3actions","s3_rec_actions","s3_rec_actions_h", st.rec.actions, done, 3)}
+      ${s3Field("s3kpis","s3_rec_kpis","s3_rec_kpis_h", st.rec.kpis, done)}
+    </div>
+    <div class="s2-actions">
+      ${done ? `<button class="btn btn-primary btn-lg" data-s3-go="summary">${t('s2_see_summary')}</button>`
+             : `<button class="btn btn-primary btn-lg" id="s3Submit" ${ready?"":"disabled"}>${t('s3_submit')}</button>`}
+    </div>
+    ${!done && !ready ? `<p class="s2-note">${t('s3_rec_need')}</p>`:""}
+  </section>`;
+}
+function s3Losses(sc){
+  return S3_RUBRIC.map(r=>({ id:r.id, comp:r.comp, lost: r.max - Math.min(r.max, sc.parts[r.id].pts), max:r.max })).sort((a,b)=>(b.lost/b.max)-(a.lost/a.max) || b.lost-a.lost);
+}
+function s3CompBreakdown(sc){
+  const P = id=>Math.min(S3_RUBRIC.find(r=>r.id===id).max, sc.parts[id].pts);
+  return [
+    ["comp_strategy", P("align")/4], ["comp_quant", P("alloc")/3], ["comp_acumen", (P("align")+P("alloc"))/7],
+    ["comp_decision", P("trade")/3], ["comp_structure", (P("risk")+P("clarity"))/3], ["comp_lead", P("adapt")/2] ];
+}
+function s3ViewSummary(){
+  const st = s3(), sc = st.score || s3Score(), pct = Math.round(sc.total/15*100);
+  const losses = s3Losses(sc), top = losses[0], good = S3_RUBRIC.filter(r=>sc.parts[r.id].pts >= r.max*0.75);
+  const next = top && top.lost>0.01 ? recommendDrill(top.comp) : recommendDrill(null);
+  return `<section class="s2-panel s2-summary">
+    <div class="s2-sum-top">
+      <div class="s2-score-ring" style="--p:${pct}"><div><strong>${fmtNum(sc.total)}</strong><span>/ 15</span></div></div>
+      <div class="s2-sum-head"><span class="s2-kicker">${t('s3_sum_kicker')}</span><h3>${t('s2_total')}: ${fmtNum(sc.total)} / 15</h3>
+        <div class="s2-sum-stats">
+          <div><span>${t('s2_time_taken')}</span><strong>${fmtTime(st.duration)}</strong></div>
+          <div><span>${t('s2_xp_credited')}</span><strong>+${st.xpInfo ? st.xpInfo.credited : 0} ${t('xp')}</strong></div>
+          <div><span>${t('s3_rec_dir')}</span><strong>${sc.strat||"—"}</strong></div>
+        </div></div>
+    </div>
+    ${st.xpInfo ? xpBreakdownHTML(st.xpInfo) : ""}
+    <p class="s2-note">${t('s3_rule_note')}</p>
+    <div class="s3-rubric">${S3_RUBRIC.map(r=>{ const c = sc.parts[r.id];
+      return `<details class="s3-rb" ${c.pts<r.max-0.001?"open":""}><summary><span>${t('s3_r_'+r.id)}</span><span class="s2-bd-bar"><span style="width:${Math.min(1,c.pts/r.max)*100}%"></span></span><strong>${fmtNum(Math.min(r.max,c.pts))} / ${r.max}</strong></summary>
+        ${c.capped?`<p class="s2-note">${t('s3_n_capped')}</p>`:""}<ul class="s2-criteria">${c.list.map(x=>`<li class="${x.ok?'ok':'no'}"><span>${x.ok?"✓":x.pts>0?"◐":"✗"}</span><b>${t(x.k)}</b> (${fmtNum(x.pts)}/${fmtNum(x.max)}) · ${t(x.note)}</li>`).join("")}</ul></details>`; }).join("")}</div>
+    <h4 class="s2-sub">${t('s3_by_comp')}</h4>
+    <div class="s2-breakdown">${s3CompBreakdown(sc).map(([c,v])=>`<div class="s2-bd-row"><span>${t(c)}</span><span class="s2-bd-bar"><span style="width:${Math.round(v*100)}%"></span></span><strong>${Math.round(v*100)}</strong></div>`).join("")}</div>
+    ${top && top.lost>0.01 ? `<div class="cc-keyfb">
+      <div><span class="cc-keyfb-k">${t('s3_key_weak')}</span><p><strong>${t('s3_r_'+top.id)}</strong> · ${tf('fb_lost',{n:fmtNum(round2(top.lost))})}<br>${t('s3_weak_'+top.id)}</p></div>
+      <div><span class="cc-keyfb-k">${t('fb_one_action')}</span><p>${t('s3_action_'+top.id)}</p></div>
+      ${next ? `<div><span class="cc-keyfb-k">${t('fb_next')}</span><p>${t(next.titleKey)} · ${t(next.comp)}</p><button class="btn btn-secondary btn-sm" data-open-drill="${next.id}">${t('fb_open_drill')}</button></div>`:""}
+    </div>` : ""}
+    <div class="s2-fb-grid">
+      <div class="s2-fb good"><h4>${t('s3_well')}</h4><ul>${good.length ? good.map(r=>`<li>${t('s3_good_'+r.id)}</li>`).join("") : `<li>${t('s2_nothing_right')}</li>`}</ul></div>
+      <div class="s2-fb"><h4>${t('s2_stronger')}</h4><p>${t('s3_stronger_text')}</p></div>
+    </div>
+    <h4 class="s2-sub">${t('s3_model_title')}</h4>
+    <blockquote class="s2-quote model">${t('s3_model_text')}</blockquote>
+    <p class="s2-note">${t('s3_model_note')}</p>
+    ${achievementStrip("m1s3")}
+    ${reflectionBlock("m1s3")}
+    <p class="s2-note">${t('s2_xp_once')}</p>
+  </section>
+  ${stageTrack()}`;
+}
+function viewStage3(){
+  const st = s3();
+  let body;
+  switch(st.view){
+    case "allocate": body = s3ViewAllocate(); break;
+    case "strategy": body = s3ViewStrategy(); break;
+    case "event": body = st.initial ? s3ViewEvent() : s3ViewStrategy(); break;
+    case "recommend": body = st.event.confirmed ? s3ViewRecommend() : s3ViewBrief(); break;
+    case "summary": body = st.completed ? s3ViewSummary() : s3ViewBrief(); break;
+    default: body = s3ViewBrief();
+  }
+  return `<div class="screen">
+    ${topbar('mission')}
+    <main class="container s2-container">
+      <button class="btn btn-text" data-nav="briefing">&larr; ${t('back')}</button>
+      <h2 class="section-title">${t('m1_name')}</h2>
+      ${stageProgress()}
+      <div class="s2-workspace s3-workspace">${s3Header()}${s3Stepper()}${body}</div>
+    </main>
+  </div>`;
+}
+
+/* ============================= Stage 3 — actions ============================= */
+function s3Go(view){
+  const st = s3();
+  if(S3_VIEWS.indexOf(view) > S3_VIEWS.indexOf(st.phase)) st.phase = view;
+  st.view = view; saveState(); render(); window.scrollTo(0,0);
+}
+function s3SubmitDecision(){
+  const st = s3();
+  if(st.initial || !st.strategy || s3Over(st.alloc) || !s3Picked(st.alloc).length) return;
+  st.initial = { alloc:Object.assign({}, st.alloc), strategy:st.strategy };
+  // the stakeholder event is delivered once, here, and stored; refresh or navigation never re-delivers it
+  if(!st.event.delivered){ st.event.delivered = true; st.event.at = Math.round(st.elapsed); }
+  s3Go("event");
+}
+function s3ConfirmEvent(){
+  const st = s3(), E = st.event;
+  if(E.confirmed || !E.mode || s3W(E.reason)<5) return;
+  if(E.mode==="adjust"){
+    const w = E.alloc || Object.assign({}, st.initial.alloc);
+    if(s3Over(w) || !s3Picked(w).length) return;
+    E.alloc = w;
+    // an "adjustment" that changes nothing is recorded as keeping the decision
+    if(s3Picked(w).join()===s3Picked(st.initial.alloc).join() && (!E.strategy || E.strategy===st.initial.strategy)){ E.mode = "keep"; E.alloc = null; E.strategy = null; }
+  }
+  E.confirmed = true; playTone("tick"); saveState(); render();
+}
+function s3Complete(){
+  const st = s3();
+  if(st.completed) return;
+  st.score = s3Score();
+  st.duration = st.elapsed;
+  st.completed = true;
+  state.currentStage = Math.max(state.currentStage||1, 4);
+  recordEvidence("m1s3");
+  markPractice("m1s3"); checkGoal();
+  if(!st.xpAwarded){
+    const info = awardXP("m1s3", 40, Math.round(st.score.total/15*40));
+    st.xpInfo = info; st.xpAwarded = true;
+  }
+  const ach = evaluateAchievements();
+  queueCompletion({ src:"m1s3", titleKey:"stage3_name", score:st.score.total, max:15, xp:st.xpInfo, achievements:ach });
+  st.phase = "summary"; st.view = "summary";
+}
+function wireStage3(){
+  const st = s3();
+  window.__ccTick = setInterval(()=>{
+    if(state.view!=="mission" || state.stageView!==3) return;
+    const now = Date.now(), gap = now - (window.__s3Last||0); window.__s3Last = now;
+    if(!st.completed && document.visibilityState!=="hidden" && gap>0 && gap<5000){
+      const before = Math.floor(st.elapsed||0);
+      st.elapsed = (st.elapsed||0) + gap/1000;
+      const el = document.getElementById("s3Elapsed"); if(el) el.textContent = fmtTime(st.elapsed);
+      if(Math.floor(st.elapsed/5) !== Math.floor(before/5)) saveState();
+    }
+  }, 500);
+  window.__s3Last = Date.now();
+  app.querySelectorAll("[data-s3-go]").forEach(b=>b.addEventListener("click", ()=>s3Go(b.getAttribute("data-s3-go"))));
+  app.querySelectorAll("[data-s3-view]").forEach(b=>b.addEventListener("click", ()=>{ st.view = b.getAttribute("data-s3-view"); saveState(); render(); window.scrollTo(0,0); }));
+  app.querySelectorAll("[data-s3-fund]").forEach(b=>b.addEventListener("click", ()=>{
+    if(st.initial || st.completed) return;
+    const id = b.getAttribute("data-s3-fund"); st.alloc[id] = !st.alloc[id]; if(!st.alloc[id]) delete st.alloc[id];
+    playTone("tick"); saveState(); render();
+  }));
+  app.querySelectorAll("[data-s3-strat]").forEach(b=>b.addEventListener("click", ()=>{ if(st.initial) return; st.strategy = b.getAttribute("data-s3-strat"); saveState(); render(); }));
+  app.querySelectorAll("[data-s3-mode]").forEach(b=>b.addEventListener("click", ()=>{
+    const E = st.event; if(E.confirmed) return;
+    E.mode = b.getAttribute("data-s3-mode");
+    if(E.mode==="adjust" && !E.alloc) E.alloc = Object.assign({}, st.initial.alloc);
+    saveState(); render();
+  }));
+  app.querySelectorAll("[data-s3-efund]").forEach(b=>b.addEventListener("click", ()=>{
+    const E = st.event; if(E.confirmed) return;
+    const id = b.getAttribute("data-s3-efund"); E.alloc[id] = !E.alloc[id]; if(!E.alloc[id]) delete E.alloc[id];
+    playTone("tick"); saveState(); render();
+  }));
+  app.querySelectorAll("[data-s3-estrat]").forEach(b=>b.addEventListener("click", ()=>{ if(st.event.confirmed) return; st.event.strategy = b.getAttribute("data-s3-estrat"); saveState(); render(); }));
+  // text fields save as you type; buttons that depend on them re-check without a full re-render
+  const map = { s3fit:["why","fit"], s3tradeoff:["why","tradeoff"], s3notprio:["why","notprio"], s3assume:["why","assume"],
+    s3reason:["event","reason"], s3impact:["rec","impact"], s3risks:["rec","risks"], s3actions:["rec","actions"], s3kpis:["rec","kpis"] };
+  app.querySelectorAll("[data-s3-text]").forEach(ta=>ta.addEventListener("input", ()=>{
+    const [o,k] = map[ta.id]; st[o][k] = ta.value; saveState();
+    const wc = app.querySelector(`[data-wc-for="${ta.id}"]`); if(wc){ const n = s3W(ta.value); wc.textContent = tf('s3_words',{n}); wc.classList.toggle("long", n>70); }
+    const sd = document.getElementById("s3SubmitDecision"); if(sd) sd.disabled = !(st.strategy && S3_WHY.every(k=>s3W(st.why[k])>=3));
+    const ce = document.getElementById("s3ConfirmEvent"); if(ce){ const E = st.event, w = E.mode==="adjust" ? E.alloc : st.initial.alloc; ce.disabled = !(E.mode && s3W(E.reason)>=5 && !(E.mode==="adjust" && (s3Over(w) || !s3Picked(w).length))); }
+    const su = document.getElementById("s3Submit"); if(su) su.disabled = !S3_REC.every(k=>s3W(st.rec[k])>=3);
+  }));
+  const sd = document.getElementById("s3SubmitDecision"); if(sd) sd.addEventListener("click", s3SubmitDecision);
+  const ce = document.getElementById("s3ConfirmEvent"); if(ce) ce.addEventListener("click", s3ConfirmEvent);
+  const su = document.getElementById("s3Submit"); if(su) su.addEventListener("click", ()=>{ s3Complete(); saveState(); render(); window.scrollTo(0,0); });
+  wireStageTrack();
+}
+
 /* ============================= State ============================= */
 const DEFAULT_STATE = {
   lang:"en",
@@ -2900,6 +3796,7 @@ const DEFAULT_STATE = {
   currentStage:1,
   stageView:1,
   stage2:null,
+  stage3:null,
   career:null,
   worldPanel:null,
   completed:{}
@@ -2927,7 +3824,9 @@ function migrateState(s){
   s.stage2 = normalizeStage2(s.stage2);
   // Saves from before Stage 2: a submitted Stage 1 already paid its XP.
   if(s.stage1.xpAwarded===undefined) s.stage1.xpAwarded = !!s.stage1.submitted;
-  if(s.stageView!==1 && s.stageView!==2) s.stageView = 1;
+  s.stage3 = normalizeStage3(s.stage3);
+  if(![1,2,3].includes(s.stageView)) s.stageView = 1;
+  if(s.stageView===3 && !s.stage2.completed) s.stageView = 2;
   if(s.stageView===2 && !(s.stage1.submitted || s.currentStage>=2)) s.stageView = 1;
   return s;
 }
@@ -3046,7 +3945,7 @@ function render(){
     case "dashboard": html = viewDashboard(); break;
     case "missions": html = viewMissions(); break;
     case "briefing": html = viewBriefing(); break;
-    case "mission": html = state.stageView===2 ? viewStage2() : viewMission(); break;
+    case "mission": html = state.stageView===3 ? viewStage3() : state.stageView===2 ? viewStage2() : viewMission(); break;
     case "drill": html = viewDrill(); break;
     case "onboard": html = viewOnboard(); break;
     default: html = viewWelcome();
@@ -3247,14 +4146,14 @@ function viewBriefing(){
 
 function stageProgress(){
   const names = ["stage1_name","stage2_name","stage3_name","stage4_name","stage5_name"];
-  const done = {1: !!state.stage1.submitted, 2: !!state.stage2.completed};
+  const done = {1: !!state.stage1.submitted, 2: !!state.stage2.completed, 3: !!state.stage3.completed};
   const open = {1:true, 2: !!state.stage1.submitted || state.currentStage>=2, 3: !!state.stage2.completed};
   return `
   <div class="stage-progress">
     ${names.map((k,i)=>{
       const n=i+1;
       const st = n===state.stageView ? "active" : done[n] ? "done" : open[n] ? "open" : "todo";
-      const playable = n<=2 && open[n];
+      const playable = n<=3 && open[n];
       const tag = playable ? 'button' : 'div';
       return `<${tag} class="stage-dot-wrap ${playable?'is-link':''}" ${playable?`data-stage-go="${n}"`:''}>
         <span class="stage-dot st-${st}">${done[n] && n!==state.stageView ?'&#10003;':n}</span>
@@ -3395,7 +4294,7 @@ function wireView(){
   }
 
   if(state.view==="mission"){
-    if(state.stageView===2) wireStage2(); else wireMissionStage1();
+    if(state.stageView===3) wireStage3(); else if(state.stageView===2) wireStage2(); else wireMissionStage1();
   }
   if(state.view==="drill") wireDrill();
 }
@@ -3910,6 +4809,89 @@ render();
 .cc-ob-mission{display:flex;gap:16px;align-items:center;padding:12px;border-radius:12px;background:var(--sand-50)}
 .cc-ob-icon{flex:none;width:64px;height:64px}
 .cc-ob-mission p{margin:4px 0 0;font-size:.9rem}
+
+/* ===== Stage 3: Strategic Decision-Making ===== */
+.s3-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0}
+.s3-fax{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+.s3-fax-col{border-radius:12px;padding:12px 14px;background:#fff;border:1px solid var(--line);font-size:.86rem}
+.s3-fax-col ul{margin:8px 0 0;padding-left:18px;line-height:1.5;color:var(--ink-soft)}
+.s3-fax-col.fact{border-top:3px solid var(--navy-700)} .s3-fax-col.hyp{border-top:3px solid var(--warn)} .s3-fax-col.fc{border-top:3px solid var(--orange-500)}
+.s3-tag{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--navy-800)}
+.s3-constraints{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:6px 0 4px}
+.s3-constraints>div{background:var(--navy-900);color:#fff;border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:2px}
+.s3-constraints span{font-size:.74rem;color:rgba(255,255,255,.7)} .s3-constraints strong{font-size:.98rem}
+.s3-sticky{position:sticky;top:72px;z-index:5;margin:12px 0}
+.s3-meter{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;box-shadow:var(--shadow-sm);transition:border-color .2s}
+.s3-meter-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.88rem}
+.s3-rem{font-weight:700;color:var(--good)}
+.s3-meter.over{border-color:var(--bad);background:#fff6f5} .s3-meter.over .s3-rem{color:var(--bad)}
+.s3-meter-bar{position:relative;height:10px;border-radius:99px;background:var(--sand-200);margin-top:8px;overflow:hidden;display:flex}
+.s3-meter-bar>span{position:absolute;inset:0 auto 0 0;background:transparent}
+.s3-meter-bar i{display:block;height:100%;border-right:2px solid #fff;transition:width .3s ease}
+.seg-sup{background:#4b6a9b}.seg-del{background:var(--navy-700)}.seg-ret{background:#3f8a6e}.seg-mkt{background:var(--orange-500)}.seg-aut{background:#7a5ea8}
+.s3-meter.over .s3-meter-bar i{background:var(--bad)}
+.s3-over-msg{margin:8px 0 0;color:var(--bad);font-size:.82rem;font-weight:600}
+.s3-inits{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.s3-init{background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px;transition:border-color .2s,box-shadow .2s,transform .15s}
+.s3-init:hover{box-shadow:var(--shadow-md);transform:translateY(-1px)}
+.s3-init.on{border-color:var(--navy-700);box-shadow:0 0 0 3px rgba(37,56,99,.12)}
+.s3-init.warn{opacity:.85}
+.s3-init-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.s3-init-head h4{margin:0;font-size:.98rem}
+.s3-cost{font-size:.82rem;color:var(--ink-soft);font-weight:600}
+.s3-toggle{flex:none;font:inherit;font-size:.82rem;font-weight:700;padding:7px 12px;border-radius:999px;border:1.5px solid var(--navy-700);background:#fff;color:var(--navy-800);cursor:pointer;transition:background .15s,color .15s}
+.s3-toggle[aria-pressed="true"]{background:var(--navy-800);color:#fff}
+.s3-toggle:disabled{opacity:.6;cursor:default}
+.s3-init-sum{margin:0;font-size:.86rem;color:var(--ink-soft);line-height:1.45}
+.s3-init-tags{display:flex;flex-wrap:wrap;gap:6px;font-size:.74rem}
+.s3-init-tags span{background:var(--sand-100);border-radius:999px;padding:3px 8px;color:var(--navy-800)}
+.s3-init-tags .r-high{background:rgba(192,74,63,.12);color:var(--bad)} .s3-init-tags .r-low{background:rgba(47,133,90,.12);color:var(--good)}
+.s3-warn{margin:0;font-size:.78rem;color:var(--warn);font-weight:600}
+.s3-det summary{cursor:pointer;font-size:.82rem;font-weight:600;color:var(--orange-600)}
+.s3-det dl{margin:8px 0 0;font-size:.82rem;line-height:1.45} .s3-det dt{font-weight:700;margin-top:6px} .s3-det dd{margin:2px 0 0;color:var(--ink-soft)}
+.s3-compare td,.s3-compare th{text-align:left;white-space:nowrap} .s3-compare .dots{letter-spacing:1px;color:var(--navy-700)}
+.s3-alloc-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.s3-alloc-chips .chip-total{background:var(--navy-900);color:#fff}
+.s3-strats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+.s3-strat{font:inherit;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:14px;cursor:pointer;display:flex;flex-direction:column;gap:6px;transition:border-color .2s,box-shadow .2s,transform .15s;color:var(--ink)}
+.s3-strat:hover:not(:disabled){transform:translateY(-1px);box-shadow:var(--shadow-md)}
+.s3-strat.on{border-color:var(--orange-500);box-shadow:0 0 0 3px rgba(217,122,63,.16)}
+.s3-strat:disabled{cursor:default}
+.s3-strat-k{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--navy-900);color:#fff;font-weight:800}
+.s3-strat.on .s3-strat-k{background:var(--orange-500)}
+.s3-strat ul{margin:0;padding-left:16px;font-size:.82rem;line-height:1.5;color:var(--ink-soft)}
+.s3-fields,.s3-memo{display:grid;gap:12px;margin:12px 0}
+.s3-field{display:flex;flex-direction:column;gap:4px}
+.s3-field-l{font-weight:700;font-size:.92rem} .s3-field-h{font-size:.8rem;color:var(--ink-soft)}
+.s3-ta{min-height:64px}
+.s3-wc{align-self:flex-end;font-size:.72rem;color:var(--ink-soft)} .s3-wc.long{color:var(--warn);font-weight:700}
+.s3-current{background:var(--sand-50);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:12px 0}
+.s3-current p{margin:4px 0 0;font-size:.88rem}
+.s3-choice{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.s3-choice-b{font:inherit;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:3px;color:var(--ink)}
+.s3-choice-b span{font-size:.82rem;color:var(--ink-soft)}
+.s3-choice-b.on{border-color:var(--navy-700);box-shadow:0 0 0 3px rgba(37,56,99,.12)}
+.s3-choice-b:disabled{cursor:default}
+.s3-inits.compact .s3-init{padding:10px} .s3-inits.compact .s3-det,.s3-inits.compact .s3-init-sum{display:none}
+.s3-strat-pills{display:flex;flex-wrap:wrap;gap:8px}
+.s3-adjust{border-left:3px solid var(--orange-400);padding-left:12px;margin:8px 0}
+.s3-cons{border-radius:12px;padding:12px 14px;margin:14px 0;background:#eef6f1;border:1px solid #cfe5d8;animation:s2in .4s ease}
+.s3-cons.warn{background:#fff4f0;border-color:#f1d0c4}
+.s3-cons p{margin:6px 0 0;font-size:.9rem;line-height:1.5}
+.s3-memo-row{display:flex;flex-direction:column;gap:2px;background:var(--sand-50);border-radius:10px;padding:10px 12px}
+.s3-memo-row span{font-size:.78rem;color:var(--ink-soft);font-weight:700}
+.s3-rubric{display:grid;gap:8px;margin:14px 0}
+.s3-rb{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.s3-rb summary{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:12px;align-items:center;cursor:pointer;font-size:.88rem;list-style:none}
+.s3-rb summary::-webkit-details-marker{display:none}
+.s3-rb .s2-criteria{margin-top:8px}
+@media (max-width:860px){ .s3-kpis{grid-template-columns:repeat(3,minmax(0,1fr))} .s3-strats{grid-template-columns:1fr} }
+@media (max-width:520px){
+  .s3-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .s3-fax,.s3-constraints,.s3-choice{grid-template-columns:1fr}
+  .s3-inits{grid-template-columns:1fr}
+  .s3-rb summary{grid-template-columns:1fr auto} .s3-rb summary .s2-bd-bar{display:none}
+}
 
 /* ===== Stage progress (clickable stages) ===== */
 .stage-dot-wrap.is-link{background:none;border:none;padding:0;font:inherit;cursor:pointer;border-radius:10px}

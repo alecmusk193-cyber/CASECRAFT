@@ -22,3 +22,6 @@ tmp/
 .env.*
 *.pem
 *.key
+
+# Test output
+tests/output/

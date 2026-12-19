@@ -2,6 +2,108 @@
 
 All notable changes to CASECRAFT. Newest first.
 
+## v3.2 — Stage 3: Strategic Decision-Making (2026-12-19)
+
+Mission 001 Stage 3 is playable. It is built on the v3.1 baseline in the same single file, and no existing feature was removed.
+
+### Gameplay
+- **Executive briefing.**
+  - A CEO email with attachments and an ExCo invite.
+  - A situation summary and KPI tiles using the Stage 2 figures.
+  - Separate panels for facts, untested assumptions and an illustrative forecast.
+  - The budget (VND 2bn), the deadline and the deliverables.
+- **Interactive allocation of the VND 2bn budget** across five all-or-nothing initiatives:
+  - supplier renegotiation 0.5bn;
+  - delivery optimisation 0.8bn;
+  - customer retention 0.6bn;
+  - marketing campaign 1.0bn;
+  - process automation 1.2bn.
+  Each card shows:
+  - benefits, risks, time to impact and key assumption;
+  - which metrics it addresses;
+  - an execution-risk label.
+  Other features:
+  - A live segmented budget meter.
+  - Per-card "would exceed" warnings.
+  - A qualitative trade-off comparison table.
+  - Over-budget plans are flagged immediately and cannot be submitted, even programmatically.
+- **Strategic direction.**
+  - Three archetype cards: A Stabilise operations, B Protect revenue and customers, C Selective growth and transformation. Each shows its focus, what it accepts and what it doesn't prioritise.
+  - Four short justification fields with word counters.
+- **Stakeholder event.**
+  - A Teams message from the Sales Director (a major client may cut volume unless delivery improves) and a CFO email (the budget is unchanged).
+  - The player keeps or adjusts the plan within budget, may change direction, and writes a response.
+  - The illustrative consequence depends on the final plan and the response.
+  - The event is delivered once at submission and stored, so a refresh or navigation never repeats it. The initial decision is locked after submission.
+- **Structured executive recommendation.** Direction and allocation are pre-filled; the player writes expected impact, main risks, 30-day actions and KPIs.
+- **Results.**
+  - Score /15 with each rubric item, its points and the reason.
+  - A per-competency breakdown.
+  - What went well, the most important strategic weakness, what a stronger MT candidate would consider, one action, and a recommended drill.
+  - A model recommendation labelled as one option among several.
+  - The XP breakdown, an achievement strip and a reflection prompt.
+
+### Scoring (rule-based, deterministic)
+Strategic alignment 4, allocation and financial discipline 3, trade-offs 3, risk and assumptions 2, adaptability 2, clarity 1.
+- **Alignment.**
+  - Archetype coherence with the allocation, defined for each archetype so A, B and C can all reach full marks.
+  - Accurate use of Stage 2 figures, reusing the Stage 2 figure checker. Budget amounts and stated targets are ignored.
+  - KPIs that track the funded initiatives.
+  - No certain-sounding claim that an operational issue caused the profit fall.
+- **Discipline.**
+  - A budget violation scores 0.
+  - Credit for deliberate use of the budget, or a stated reserve.
+  - A cost lever for the margin problem.
+  - A margin or conversion check whenever marketing is funded.
+- **Trade-offs.** A concrete trade-off, a named unfunded initiative (contradictions are flagged), and timing.
+- **Risk.** A testable assumption, risks specific to the funded items, and acknowledged uncertainty or validation.
+- **Adaptability.**
+  - The response must address the client and delivery, include a concrete step, and be consistent with the final plan: delivery is funded, or the risk is explicitly accepted or mitigated.
+  - Changing the plan earns nothing by itself, and keeping it with sound reasoning can score 2/2.
+- **Clarity.** Complete, concise (length caps) and structured (at least two distinct actions).
+- **Substance gate.** Answers with no evidence, trade-off or assumption get no credit for merely avoiding mistakes.
+
+### Progression and integration
+- Stage 3 unlocks after Stage 2. This is enforced on load, from the stage stepper, the stage cards, the Assessment Arena panel and the next-step card.
+- Progress (view, allocation, text, event, timer) is saved as you go and resumes after a refresh or navigation.
+- On completion:
+  - XP is paid once via the ledger (`m1s3`: 40 base + up to 40 bonus).
+  - Six evidence entries are recorded from the first attempt only, defined in `EVIDENCE_RULES`.
+  - The stage becomes review-only.
+- New performance achievement: **Adaptive Leader** (adaptability ≥ 1.5/2).
+- Updated across the app:
+  - the stage tracker, Stage 2 summary cards and the Assessment Arena progress;
+  - the next-step card, recent activity and the evidence log labels;
+  - the weekly "full case" goal.
+- The save key is unchanged (`casecraft_state_v1`). A new `stage3` object is added with defaults; older saves and v3.1 migrations are untouched.
+
+### Tests
+- New `tests/` folder with Playwright suites, all run on the final build:
+  - `regression-v3.test.js` passed 73/73, including a new check that Stage 2 completion unlocks Stage 3.
+  - `v31-players.test.js` passed 49/49.
+  - `stage3.test.js` passed 61/61.
+- Stage 3 scoring battery (out of 15):
+
+| Case | Score |
+|---|---|
+| Strong A / B / C (EN) | 15 / 14 / 15 |
+| Strong VI (A) | 15 |
+| Kept original plan, no delivery funding, risk accepted with a concrete plan | 15 (adaptability 2/2) |
+| Adjusted plan with reasoning | 14.5 (adaptability 2/2) |
+| Changed plan without reasoning | adaptability 0.5/2 |
+| Unsupported causal claim | 14.25 |
+| Misstated figures | 14.25 |
+| Over budget | discipline 0/3 |
+| Repetitive long answer | 14.75 (clarity 0.75) |
+| Marketing funded without a margin check | 13.75 |
+| Vague answer | 1.25 |
+
+### Known limitations
+- Written answers are scored by transparent keyword and structure rules in EN and VI. Unusual phrasing can be misjudged.
+- Event consequences are short illustrative narratives, not a financial model.
+- Initiatives are all-or-nothing, so there is no partial funding.
+- Stages 4–5 remain previews.
+
 ## v3.1 — Final polish before Stage 3 (2026-12-19)
 Date: 19 Dec 2026. The artifact is at https://claude.ai/artifact/CzG1hVmuBVqnPTCcw8wQ1q (version 1797655781-49df). Source: `index.html` at the repository root. This is a focused correction pass on top of v3 (below). No features were removed, and Stage 3 has not been started.
 

@@ -1,0 +1,11 @@
+{
+  "name": "casecraft-tests",
+  "private": true,
+  "description": "Browser tests for CASECRAFT (Playwright, Chromium).",
+  "scripts": {
+    "test": "node regression-v3.test.js && node v31-players.test.js && node stage3.test.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.45.0"
+  }
+}
