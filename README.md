@@ -6,7 +6,7 @@ An interactive business simulation and career development platform for aspiring 
 
 CASECRAFT puts you in a stylized corporate city at the fictional company **Meridian Group**. You work through realistic missions (in-tray prioritisation, quantitative analysis, written management insight), build evidence across seven business competencies, and progress through illustrative career ranks. Everything is available in **English and Vietnamese**.
 
-## Current version: v4.0 (3D Career World)
+## Current version: v4.0.1 (3D Career World)
 
 - **Mission 001 — "The First 90 Days"**
   - Stage 1: In-tray prioritisation (Email / Teams / Call inbox).
@@ -107,7 +107,7 @@ npx playwright install chromium
 npm test
 ```
 
-The suites are `regression-v3.test.js` (Stages 1–2, XP, drills, saves, mobile), `v31-players.test.js` (new/returning players, demo mode, Stage 1 timing, evidence) `stage3.test.js` (Stage 3 flow, scoring battery, VI, mobile) and `world3d.test.js` (3D campus: loading, tap-to-open, walk, lock state, render-loop pausing, 2D toggle, CDN/WebGL fallbacks, reduced motion, VI, 375px touch, legacy saves). The 3D suite serves the locally installed `three` package, so it runs offline. Output goes to `tests/output/`.
+The suites are `regression-v3.test.js` (Stages 1–2, XP, drills, saves, mobile), `v31-players.test.js` (new/returning players, demo mode, Stage 1 timing, evidence) `stage3.test.js` (Stage 3 flow, scoring battery, VI, mobile) and `world3d.test.js` (3D campus: loading, tap-to-open, walk cancelling, lock state, render-loop pausing, 2D toggle, CDN/WebGL fallbacks incl. runtime context loss and hanging CDNs, reduced motion, keyboard, VI, 375px touch and pinch, legacy saves). The 3D suite serves the locally installed `three` package, so it runs offline. Output goes to `tests/output/`.
 
 ## Screenshots
 

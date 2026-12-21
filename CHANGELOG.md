@@ -2,6 +2,29 @@
 
 All notable changes to CASECRAFT. Newest first.
 
+## v4.0.1 — 3D World review fixes (2026-12-21)
+
+Fixes from ChatGPT's review of PR #1. There is no new scope, and Stage 4 is untouched.
+
+- **Stale walks cancelled (P1).** Leaving the World or switching to 2D while the avatar is walking now cancels the walk. An abandoned walk can no longer open a building later. When several buildings are tapped quickly, only the last one opens.
+- **Runtime WebGL context loss (P1).** If the browser drops the 3D context (for example under memory pressure on phones), the loop stops and the 2D map is restored in place. A bilingual notice says progress is safe and offers "Try 3D again", which rebuilds the campus.
+- **No duplicate view-switch listeners (P2).** Binding the switch is now separate from mounting the canvas, so a load that finishes later no longer binds the switch again.
+- **Retry and deadline (P2).** The fallback notice shown straight after a failure now has its retry button. Loading has one 8-second deadline across both CDNs instead of 6 seconds per CDN.
+- **Label readability (P2).** The "You" marker hides whenever it would cover a building label. Labels stay inside the stage and clear of the zoom tools. Scrolling to the campus or a building panel now leaves room for the sticky header.
+- **Keyboard.** After you open a building from the list, focus stays on that tile, so Tab continues through the list.
+- **Tests.** `world3d.test.js` now has 67 checks. New checks cover:
+  - leaving the World or switching to 2D in the middle of a walk;
+  - rapid selection;
+  - duplicate listeners after the first load;
+  - runtime context loss and retry;
+  - both CDNs hanging;
+  - pinch zoom through real touch events;
+  - keyboard navigation;
+  - VI labels at 375px;
+  - the sticky header.
+
+  The full suite passes 250/250. Headless Chromium can't scroll the page from synthetic touch swipes. So the vertical-swipe check only confirms the canvas uses `touch-action: pan-y`. Please check scrolling on a real phone.
+
 ## v4.0 — 3D Career World (2026-12-21)
 
 First milestone of the "immersive business simulation" track agreed between Claude (implementation, saves, tests) and ChatGPT (design, realism, QA), with Alex approving. Built on v3.2 in the same single file. No feature was removed, Stage 4 was not started, and no scoring, XP source or save field changed.

@@ -4269,6 +4269,7 @@ function wireView(){
       btn.addEventListener("click", ()=>{
         const locId = btn.getAttribute("data-loc");
         state.worldPanel = state.worldPanel===locId ? null : locId; saveState(); render();
+        app.querySelector(`.iso-tile[data-loc="${locId}"]`)?.focus({ preventScroll:true }); // keep keyboard position after re-render
         document.getElementById("ccBld")?.scrollIntoView({behavior:"smooth", block:"nearest"});
       });
     });
@@ -4396,6 +4397,7 @@ Object.assign(I18N.en, {
   w3d_fail_webgl:"This device can't show 3D (WebGL is unavailable), so the 2D map is shown instead.",
   w3d_fail_cdn:"The 3D engine couldn't load (offline or blocked), so the 2D map is shown instead.",
   w3d_fail_init:"The 3D view hit an error, so the 2D map is shown instead.",
+  w3d_fail_lost:"The 3D view was stopped by the browser (low memory), so the 2D map is shown instead. Your progress is safe.",
   w3d_retry:"Try 3D again",
   w3d_quick:"All buildings",
   w3d_zoom_in:"Zoom in", w3d_zoom_out:"Zoom out", w3d_reset:"Reset view",
@@ -4409,6 +4411,7 @@ Object.assign(I18N.vi, {
   w3d_fail_webgl:"Thiết bị này không hiển thị được 3D (không có WebGL), nên đang dùng bản đồ 2D.",
   w3d_fail_cdn:"Không tải được bộ máy 3D (mất mạng hoặc bị chặn), nên đang dùng bản đồ 2D.",
   w3d_fail_init:"Chế độ 3D gặp lỗi, nên đang dùng bản đồ 2D.",
+  w3d_fail_lost:"Trình duyệt đã dừng chế độ 3D (thiếu bộ nhớ), nên đang dùng bản đồ 2D. Tiến trình của bạn vẫn an toàn.",
   w3d_retry:"Thử lại 3D",
   w3d_quick:"Tất cả tòa nhà",
   w3d_zoom_in:"Phóng to", w3d_zoom_out:"Thu nhỏ", w3d_reset:"Đặt lại góc nhìn",
@@ -4440,7 +4443,7 @@ function cc3dHasWebGL(){
 function cc3dWorldBar(){
   const want = cc3dPref()==="3d";
   const failNote = cc3d.status==="failed" && want
-    ? `<p class="w3d-fail" role="status">${t('w3d_fail_'+cc3d.reason)} <button class="btn btn-text btn-sm" id="w3dRetry">${t('w3d_retry')}</button></p>` : "";
+    ? `<p class="w3d-fail" role="status">${t('w3d_fail_'+cc3d.reason)} <button class="btn btn-text btn-sm w3d-retry" type="button">${t('w3d_retry')}</button></p>` : "";
   return `<div class="w3d-bar" role="group" aria-label="${t('w3d_view')}">
       <button class="w3d-seg ${cc3dWants()?'on':''}" data-w3d-pref="3d" aria-pressed="${cc3dWants()}">${t('w3d_toggle_3d')}</button>
       <button class="w3d-seg ${!cc3dWants()?'on':''}" data-w3d-pref="2d" aria-pressed="${!cc3dWants()}">${t('w3d_toggle_2d')}</button>
@@ -4449,14 +4452,20 @@ function cc3dWorldBar(){
 }
 
 /* Runs after every render(). Attaches the persistent canvas to the new host, or starts loading. */
+function cc3dRetry(){ cc3d.status = "idle"; cc3d.reason = null; cc3dSetPref("3d"); render(); }
+/* Runs once per render(): binds the view switch (fresh DOM each time, so no duplicates), then mounts. */
 function cc3dAfterRender(){
   app.querySelectorAll("[data-w3d-pref]").forEach(b=>b.addEventListener("click", ()=>{
     const v = b.getAttribute("data-w3d-pref"); cc3dSetPref(v);
     if(v==="3d" && cc3d.status==="failed"){ cc3d.status = "idle"; cc3d.reason = null; }
     render();
   }));
-  const rt = document.getElementById("w3dRetry");
-  if(rt) rt.addEventListener("click", ()=>{ cc3d.status = "idle"; cc3d.reason = null; cc3dSetPref("3d"); render(); });
+  app.querySelectorAll(".w3d-retry").forEach(b=>b.addEventListener("click", cc3dRetry));
+  cc3dMount();
+}
+/* Attaches the persistent canvas to the current host, or starts loading. Binds no listeners, so it is safe to call
+   again when an asynchronous load finishes. */
+function cc3dMount(){
   const host = document.getElementById("w3dHost");
   if(!host){ if(cc3d.api) cc3d.api.pause(); return; }
   if(cc3d.status==="ready"){ host.innerHTML = ""; host.appendChild(cc3d.wrap); cc3d.api.sync(); cc3d.api.resume(); }
@@ -4466,32 +4475,41 @@ function cc3dAfterRender(){
 function cc3dFail(reason, err){
   if(err) console.warn("[CASECRAFT 3D]", reason, err);
   cc3d.status = "failed"; cc3d.reason = reason;
+  if(cc3d.api){ cc3d.api.dispose(); cc3d.api = null; cc3d.wrap = null; }
   // Swap to the 2D map in place, without a full re-render, so nothing the player is doing is interrupted.
   const host = document.getElementById("w3dHost");
   if(host){
     const note = document.createElement("p"); note.className = "w3d-fail"; note.setAttribute("role","status");
-    note.textContent = t('w3d_fail_'+reason); host.replaceWith(note);
+    note.textContent = t('w3d_fail_'+reason) + " ";
+    const rb = document.createElement("button"); rb.type = "button"; rb.className = "btn btn-text btn-sm w3d-retry"; rb.textContent = t('w3d_retry');
+    rb.addEventListener("click", cc3dRetry); note.appendChild(rb);
+    host.replaceWith(note);
     app.querySelector(".w3d-quick-title")?.remove();
     app.querySelector(".iso-stage")?.classList.remove("is-compact");
     app.querySelectorAll("[data-w3d-pref]").forEach(b=>{ const on = b.getAttribute("data-w3d-pref")==="2d"; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   }
 }
 
+const CC3D_DEADLINE_MS = 8000; // one overall deadline for loading, whichever CDNs are tried
 async function cc3dLoad(){
   cc3d.status = "loading";
+  const attempt = cc3d.attempt = (cc3d.attempt||0) + 1;
   if(!cc3dHasWebGL()) return cc3dFail("webgl");
+  const deadline = Date.now() + CC3D_DEADLINE_MS;
   let THREE = null;
   for(const url of CC3D_URLS){
+    const left = deadline - Date.now(); if(left <= 0) break;
     try{
-      THREE = await Promise.race([ import(url), new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), 6000)) ]);
+      THREE = await Promise.race([ import(url), new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), left)) ]);
       if(THREE && THREE.WebGLRenderer) break; THREE = null;
     }catch(e){ THREE = null; }
   }
+  if(attempt !== cc3d.attempt || cc3d.status !== "loading") return; // superseded (e.g. player switched to 2D and back)
   if(!THREE) return cc3dFail("cdn");
   try{ cc3d.api = cc3dBuild(THREE); }
   catch(e){ return cc3dFail("init", e); }
   cc3d.status = "ready";
-  cc3dAfterRender();
+  cc3dMount();
 }
 
 function cc3dBuild(THREE){
@@ -4506,6 +4524,7 @@ function cc3dBuild(THREE){
   renderer.setPixelRatio(Math.min(devicePixelRatio||1, small ? 1.5 : 2));
   renderer.shadowMap.enabled = !small; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const canvas = renderer.domElement; canvas.className = "w3d-canvas";
+  canvas.addEventListener("webglcontextlost", e=>{ e.preventDefault(); walk = null; cc3dFail("lost"); }, false);
   canvas.setAttribute("role","img"); canvas.setAttribute("aria-label", t('w3d_canvas_label'));
   const labels = document.createElement("div"); labels.className = "w3d-labels";
   const tools = document.createElement("div"); tools.className = "w3d-tools";
@@ -4692,6 +4711,7 @@ function cc3dBuild(THREE){
     b.addEventListener("click", e=>{ e.stopPropagation(); select(loc.id); });
     labels.appendChild(b); labelEls[loc.id] = b;
   });
+  const lblRects = {};
   const youEl = document.createElement("span"); youEl.className = "w3d-you"; labels.appendChild(youEl);
 
   /* ---- camera orbit (drag / pinch / ctrl+wheel / buttons) ---- */
@@ -4769,6 +4789,7 @@ function cc3dBuild(THREE){
   }
   function faceTo(p){ avatar.rotation.y = Math.atan2(p.x-avatar.position.x, p.z-avatar.position.z); }
   function arrive(id){
+    if(state.view!=="world" || !wrap.isConnected) return;
     state.worldPanel = id; saveState(); render();
     document.getElementById("ccBld")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block:"nearest" });
   }
@@ -4849,14 +4870,21 @@ function cc3dBuild(THREE){
     renderer.render(scene, camera);
     Object.entries(B).forEach(([id,b])=>{
       const p = project(new THREE.Vector3(b.group.position.x, b.top + 1.2, b.group.position.z));
-      const el = labelEls[id]; el.style.transform = `translate(-50%,-100%) translate(${p.x}px,${Math.max(el.offsetHeight + 6, p.y)}px)`; el.style.visibility = p.behind ? "hidden" : "visible";
+      const el = labelEls[id], w = el.offsetWidth, h = el.offsetHeight;
+      const x = Math.max(w/2 + 6, Math.min(wrap.clientWidth - w/2 - 54, p.x)), y = Math.max(h + 6, p.y); // stay clear of the edges and zoom tools
+      el.style.transform = `translate(-50%,-100%) translate(${x}px,${y}px)`; el.style.visibility = p.behind ? "hidden" : "visible";
+      lblRects[id] = p.behind ? null : { l:x - w/2, r:x + w/2, t:y - h, b:y };
     });
     const ap = project(new THREE.Vector3(avatar.position.x, 3.1, avatar.position.z));
     youEl.style.transform = `translate(-50%,-100%) translate(${ap.x}px,${ap.y}px)`;
+    // never let the "You" marker cover a building label
+    const yr = { l:ap.x - youEl.offsetWidth/2, r:ap.x + youEl.offsetWidth/2, t:ap.y - youEl.offsetHeight, b:ap.y };
+    youEl.style.visibility = Object.values(lblRects).some(q=>q && yr.l < q.r && yr.r > q.l && yr.t < q.b && yr.b > q.t) ? "hidden" : "visible";
   }
   function resume(){ if(running) return; running = true; resize(); last = performance.now(); raf = requestAnimationFrame(frame); }
-  function pause(){ running = false; cancelAnimationFrame(raf); }
-  function dispose(){ pause(); io && io.disconnect(); ro && ro.disconnect(); geos.forEach(g=>g.dispose()); mats.forEach(m=>m.dispose()); texs.forEach(x=>x.dispose()); renderer.dispose(); }
+  // Leaving the World (or switching to 2D) cancels a walk in progress: an animation never overrides a newer decision.
+  function pause(){ running = false; cancelAnimationFrame(raf); if(walk){ avatar.position.copy(walk.to); avatar.position.y = 0; walk = null; } }
+  function dispose(){ pause(); wrap.remove(); io && io.disconnect(); ro && ro.disconnect(); geos.forEach(g=>g.dispose()); mats.forEach(m=>m.dispose()); texs.forEach(x=>x.dispose()); renderer.dispose(); }
 
   cc3d.wrap = wrap;
   placeCamera();
@@ -4865,6 +4893,8 @@ function cc3dBuild(THREE){
     get frames(){ return frames; }, get walking(){ return !!walk; },
     screenPos(id){ const b = B[id]; if(!b) return null; placeCamera(); camera.updateMatrixWorld(); const r = canvas.getBoundingClientRect(); const p = project(new THREE.Vector3(b.group.position.x, b.top*.45, b.group.position.z)); return { x:r.left+p.x, y:r.top+p.y }; },
     freeze(){ autoSpin = false; },
+    get radius(){ return cam.radius; },
+    get walkingTo(){ return walk ? walk.id : null; },
   };
 }
 
@@ -5639,6 +5669,7 @@ render();
 .w3d-seg:focus-visible{outline:2px solid var(--orange-500);outline-offset:2px}
 .w3d-fail{margin:0 0 12px;padding:10px 14px;border-radius:12px;background:#fff6ec;border:1px solid rgba(217,122,63,.35);color:var(--ink);font-size:.9rem}
 .w3d-stage{position:relative;height:clamp(360px,62vh,600px);border-radius:20px;overflow:hidden;border:1px solid var(--line);background:linear-gradient(180deg,#f3ead9,#e9dcc2);box-shadow:var(--shadow-md)}
+.w3d-stage,.cc-bld{scroll-margin-top:84px}
 .w3d-msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-soft);font-weight:600}
 .w3d-wrap{position:absolute;inset:0}
 .w3d-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:pan-y;outline:none}

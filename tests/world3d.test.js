@@ -120,6 +120,45 @@ const THREE_RE = /three@0\.160\.0\/build\/three\.module\.min\.js/;
   const opens = await p.evaluate(()=>state.worldPanel);
   assert(opens==='hq', 'a single click still toggles once after repeated navigation (no duplicate listeners)');
 
+  // ---------- v4.0.1: stale walks, rapid selection, listener duplication, keyboard
+  await p.evaluate(()=>{ state.worldPanel = null; saveState(); render(); });
+  await tapBuilding(p, 'arena');
+  assert(await p.evaluate(()=>window.__cc3d.api.walkingTo)==='arena', 'walk to Assessment Arena in progress');
+  await p.evaluate(()=>nav('dashboard')); await p.waitForTimeout(1600);
+  await p.evaluate(()=>nav('world')); await p.waitForTimeout(1600);
+  assert(await p.evaluate(()=>state.worldPanel)===null && await p.evaluate(()=>window.__cc3d.api.walkingTo)===null, 'leaving the World mid-walk cancels it; returning does not open the Arena');
+  await tapBuilding(p, 'consult');
+  await p.click('[data-w3d-pref="2d"]'); await p.waitForTimeout(1600);
+  assert(await p.evaluate(()=>state.worldPanel)===null, 'switching to 2D mid-walk cancels the walk');
+  await p.click('[data-w3d-pref="3d"]'); await settle(p); await p.waitForTimeout(1600);
+  assert(await p.evaluate(()=>state.worldPanel)===null, 'switching back to 3D does not resume the abandoned walk');
+  await tapBuilding(p, 'hq'); await p.waitForTimeout(80); await tapBuilding(p, 'lab'); await p.waitForTimeout(80); await tapBuilding(p, 'academy');
+  await p.waitForFunction(()=>state.worldPanel!==null, null, { timeout:4000 }); await p.waitForTimeout(1500);
+  assert(await p.evaluate(()=>state.worldPanel)==='academy', 'rapid selection ends on the last building chosen only ('+await p.evaluate(()=>state.worldPanel)+')');
+  await p.evaluate(()=>{ state.worldPanel = null; saveState(); render(); });
+  // first-load listener duplication: count renders caused by one click on the switch, on a page whose engine just loaded
+  const q = await mk(null, { tag:'dup: ' });
+  await newPlayerWorld(q);
+  await q.evaluate(()=>{ window.__renders = 0; const r = render; render = function(){ window.__renders++; return r.apply(this, arguments); }; });
+  await q.click('[data-w3d-pref="2d"]');
+  assert(await q.evaluate(()=>window.__renders)===1, 'one click on the view switch after first load triggers exactly one render ('+await q.evaluate(()=>window.__renders)+')');
+  await q.click('[data-w3d-pref="3d"]'); await settle(q);
+  // keyboard through the accessible building list
+  await q.focus('.iso-tile[data-loc="consult"]'); await q.keyboard.press('Enter');
+  assert(await q.evaluate(()=>state.worldPanel)==='consult', 'keyboard: Enter on a building in the list opens it');
+  await q.keyboard.press('Tab'); await q.keyboard.press('Enter');
+  assert(await q.evaluate(()=>state.worldPanel)==='academy', 'keyboard: Tab moves to the next building and Enter opens it');
+  // runtime WebGL context loss → 2D with retry, progress kept
+  const before = await q.evaluate(()=>localStorage.getItem('casecraft_state_v1'));
+  await q.evaluate(()=>{ document.querySelector('#w3dHost canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); });
+  await q.waitForTimeout(300);
+  assert(await status(q)==='failed' && await q.evaluate(()=>window.__cc3d.reason)==='lost', 'runtime context loss switches to the 2D map');
+  assert(await q.locator('.w3d-fail .w3d-retry').count()===1 && await q.locator('canvas').count()===0, 'context-loss notice has a retry button and the canvas is gone');
+  assert((await q.textContent('.w3d-fail')).includes('progress is safe') && await q.evaluate(()=>localStorage.getItem('casecraft_state_v1'))===before, 'progress is unchanged after context loss');
+  await q.click('.w3d-fail .w3d-retry'); await settle(q);
+  assert(await status(q)==='ready' && await q.locator('#w3dHost canvas').count()===1, 'retry rebuilds the 3D campus');
+  await q.close();
+
   // ---------- 4. 2D toggle is remembered as a display preference only
   await p.click('[data-w3d-pref="2d"]');
   assert(await p.locator('#w3dHost').count()===0 && await p.locator('.iso-stage:not(.is-compact)').count()===1, '2D toggle shows the original map');
@@ -161,6 +200,18 @@ const THREE_RE = /three@0\.160\.0\/build\/three\.module\.min\.js/;
   assert(await p.locator('#w3dHost canvas').count()===1, 'returning to the World mounts the loaded campus');
   await p.close();
 
+  // ---------- 6c. both CDNs hang → one overall deadline, then 2D with retry
+  p = await mk(null, { tag:'hang: ' });
+  await p.unroute(THREE_RE).catch(()=>{});
+  await p.route(/unpkg\.com|cdn\.jsdelivr\.net/, ()=>{ /* never answers */ });
+  await p.goto(url); await p.evaluate(()=>{ localStorage.clear(); sessionStorage.clear(); }); await p.reload();
+  const t0 = Date.now();
+  await p.evaluate(()=>{ state.onboarded = true; state.view='world'; render(); });
+  await settle(p); const took = Date.now()-t0;
+  assert(await status(p)==='failed' && took < 9500, 'two hanging CDNs fall back within the 8 s deadline ('+took+' ms)');
+  assert(await p.locator('.w3d-fail .w3d-retry').count()===1, 'immediate fallback notice offers "Try 3D again"');
+  await p.close();
+
   // ---------- 7. no WebGL → fallback
   p = await mk(null, { noWebGL:true, tag:'nogl: ' });
   await newPlayerWorld(p);
@@ -190,6 +241,31 @@ const THREE_RE = /three@0\.160\.0\/build\/three\.module\.min\.js/;
   await m.waitForFunction(()=>state.worldPanel==='arena', null, { timeout:4000 });
   assert((await m.textContent('#ccBld')).length>0, 'mobile: tapping a building opens its panel');
   await shot(m, 'w3d_mobile');
+  await m.evaluate(()=>{ state.worldPanel = null; render(); });
+  await m.evaluate(()=>window.__cc3d.api.freeze());
+  // VI labels readable at 375px: inside the stage, and the You marker never covers one
+  const lab = await m.evaluate(()=>{ const h = document.getElementById('w3dHost').getBoundingClientRect(); const ls = [...document.querySelectorAll('.w3d-label')].filter(l=>l.style.visibility!=='hidden').map(l=>l.getBoundingClientRect());
+    const y = document.querySelector('.w3d-you'), yr = y.getBoundingClientRect(), yv = y.style.visibility!=='hidden';
+    return { inside: ls.every(r=>r.left>=h.left-1 && r.right<=h.right+1), over: yv && ls.some(r=>yr.left<r.right && yr.right>r.left && yr.top<r.bottom && yr.bottom>r.top) }; });
+  assert(lab.inside && !lab.over, 'mobile VI: labels stay inside the 3D stage and the "You" marker covers none '+JSON.stringify(lab));
+  await m.evaluate(()=>document.getElementById('w3dHost').scrollIntoView());
+  const topOk = await m.evaluate(()=>document.getElementById('w3dHost').getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom - 1);
+  assert(topOk, 'mobile: scrolling to the campus keeps it below the sticky header');
+  await shot(m, 'w3d_mobile_vi');
+  // touch gestures via CDP: pinch zooms the scene, a vertical swipe scrolls the page
+  const cdp = await m.context().newCDPSession(m);
+  await m.evaluate(()=>scrollTo(0,0)); await m.waitForTimeout(200);
+  const box = await m.locator('#w3dHost canvas').boundingBox(); const cx = box.x + box.width/2, cy = box.y + box.height/2;
+  const z0 = await m.evaluate(()=>window.__cc3d.api.radius);
+  const tp = (d)=>[{x:cx-d,y:cy,id:1},{x:cx+d,y:cy,id:2}];
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:tp(20) });
+  for(const d of [40,60,80,100]) await cdp.send('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:tp(d) });
+  await cdp.send('Input.dispatchTouchEvent', { type:'touchEnd', touchPoints:[] });
+  const z1 = await m.evaluate(()=>window.__cc3d.api.radius);
+  assert(z1 < z0*0.6, 'mobile: two-finger pinch zooms the 3D camera ('+z0.toFixed(1)+' → '+z1.toFixed(1)+')');
+  // Headless Chromium does not turn synthetic touch gestures into page scrolls, so check the contract that gives
+  // vertical swipes to the browser: the canvas only claims horizontal drags and pinches.
+  assert(await m.evaluate(()=>getComputedStyle(document.querySelector('#w3dHost canvas')).touchAction)==='pan-y', 'mobile: canvas uses touch-action pan-y, so a vertical swipe scrolls the page (verify on a real phone)');
   await m.close();
 
   // ---------- 10. a legacy save keeps its progress with the 3D world
