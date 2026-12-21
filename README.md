@@ -48,7 +48,7 @@ Progress is stored in the browser's `localStorage` under the key `casecraft_stat
 ├── README.md
 ├── CHANGELOG.md        # Version history (v2 Stage 2, v3 QA + engagement)
 ├── .gitignore
-├── tests/              # Playwright browser tests (regression, V3.1 players, Stage 3)
+├── tests/              # Playwright browser tests (regression, V3.1 players, Stage 3, VMC realism)
 └── docs/
     └── screenshots/    # Screenshots (desktop + mobile)
 ```
@@ -107,7 +107,7 @@ npx playwright install chromium
 npm test
 ```
 
-The suites are `regression-v3.test.js` (Stages 1–2, XP, drills, saves, mobile), `v31-players.test.js` (new/returning players, demo mode, Stage 1 timing, evidence) and `stage3.test.js` (Stage 3 flow, scoring battery, VI, mobile). Output goes to `tests/output/`.
+The suites are `regression-v3.test.js` (Stages 1–2, XP, drills, saves, mobile), `v31-players.test.js` (new/returning players, demo mode, Stage 1 timing, evidence) `stage3.test.js` (Stage 3 flow, scoring battery, VI, mobile) and `vmc-realism.test.js` (v3.3 drills, self-checks, career paths). Output goes to `tests/output/`.
 
 ## Screenshots
 
