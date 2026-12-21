@@ -3,7 +3,7 @@
   "private": true,
   "description": "Browser tests for CASECRAFT (Playwright, Chromium).",
   "scripts": {
-    "test": "node regression-v3.test.js && node v31-players.test.js && node stage3.test.js"
+    "test": "node regression-v3.test.js && node v31-players.test.js && node stage3.test.js && node vmc-realism.test.js"
   },
   "devDependencies": {
     "playwright": "^1.45.0"

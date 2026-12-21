@@ -2,6 +2,30 @@
 
 All notable changes to CASECRAFT. Newest first.
 
+## v3.3 — VMC realism pack (2026-12-21)
+
+Training content grounded in Vietnam Management Consulting's course library (Case Interview Introductory Guide, Consulting Online Assessment Introductory Guide, Management Consulting Handbook). Principles were paraphrased; no course text was copied. Plan reviewed and bilingual drill copy drafted with ChatGPT; Claude coded and tested. Stage 4 untouched. Nothing removed, no existing score changed.
+
+### New drills (practice dataset: Home Appliances division, separate from the Stage 2 assessment figures)
+- **d7 Read the chart right** (Quantitative, 4 questions): % vs percentage points, the right baseline, comparable groups, a magnitude sanity check.
+- **d8 Evidence, not assumptions** (Structured thinking, 3 questions): True / False / Cannot say from a memo only. Binary credit.
+- **d9 Is the data enough?** (Decision-making, 3 questions): data sufficiency, including "aggregate trends can't prove cause". Binary credit.
+- **w3 When your hypothesis fails** (weekly, 4 questions): a manager's "sales are falling" hunch is refuted by new finance data after Question 1; adapt, pick a profit bridge, then write an answer-first update. Q1–3 count as Strategy, Q4 as Communication.
+- New drills join the daily/weekly rotation and the Data Lab, Academy and HQ buildings; they use the existing once-per-source XP ledger.
+
+### Realism fixes
+- **Drill options are shuffled** (stable per question). Before, the best answer was always shown first.
+- **Stage 2 "Before you calculate"**: optional, unscored self-check (unit, baseline, comparison group, then magnitude), saved with the stage.
+- **Stage 3 self-review**: optional manual checklist before submitting (one-sentence conclusion, two data-backed reasons, one risk or assumption, one next step). Manual ticks by design: ticking does not claim the text meets the criterion, and it never changes the score.
+- **Profile: real-world career paths** card (Consulting: Analyst → Partner, ~8–9 years; MT: rotation → senior leadership, ~7–10 years), marked illustrative; CASECRAFT ranks are simulated.
+
+### Saves
+- `stage2.sanity` and `stage3.selfcheck` are added by migration (empty for older saves). `casecraft_state_v1` is never reset.
+
+### Tests
+- New `tests/vmc-realism.test.js` (36 checks): strings in EN/VI, rotation, credit rules, shuffle stability, w3 event timing, scoring unchanged, save migration, VI at 375px, no page errors.
+- Full suite: 219/219 (73 + 49 + 61 + 36).
+
 ## v3.2 — Stage 3: Strategic Decision-Making (2026-12-19)
 
 Mission 001 Stage 3 is playable. It is built on the v3.1 baseline in the same single file, and no existing feature was removed.

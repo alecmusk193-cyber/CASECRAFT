@@ -592,7 +592,7 @@ const S2_DEFAULT = {
   answers:{}, calcSubmitted:false, revealed:{}, practice:{}, revealedF:{}, practiceF:{}, xpInfo:null, scoringVersion:2,
   b:{ b1:null, b2:null, b2w:null, b3:[], b4:[], b5:[] }, r1:{}, r2pick:"", r2text:"", interpSubmitted:false,
   insightStart:null, insightText:"", insightSubmitted:false, insightTimedOut:false,
-  completed:false, xpAwarded:false, xpGained:0, score:null, duration:null
+  completed:false, xpAwarded:false, xpGained:0, score:null, duration:null, sanity:{}
 };
 function s2(){ return state.stage2; }
 function normalizeStage2(raw){
@@ -600,7 +600,7 @@ function normalizeStage2(raw){
   const src = raw || {};
   const out = Object.assign(d, src);
   out.b = Object.assign(structuredClone(S2_DEFAULT.b), src.b||{});
-  ["answers","revealed","practice","r1","revealedF","practiceF"].forEach(k=>{ out[k] = Object.assign({}, src[k]||{}); });
+  ["answers","revealed","practice","r1","revealedF","practiceF","sanity"].forEach(k=>{ out[k] = Object.assign({}, src[k]||{}); });
   // v1 saves tracked practice per card. The v1 worked solution showed every field of the card,
   // so each of those fields really was revealed: move the flag to each field once.
   Object.keys(out.practice).forEach(n=>{
@@ -906,6 +906,16 @@ function s2Glossary(){
     return `<li><strong>${term}:</strong>${rest.join(":")}</li>`;}).join("")}</ul></details>`;
 }
 
+/* v3.3 — unscored "check before you calculate" habit (unit, baseline, comparison group) + magnitude check after. */
+const S2_SANITY = ["unit","base","group","mag"];
+function s2Sanity(){
+  const st = s2(), done = st.calcSubmitted, n = S2_SANITY.filter(k=>st.sanity[k]).length;
+  return `<details class="s2-sanity" ${done?"":"open"} id="s2Sanity"><summary>${t('s2_san_title')} <span class="s2-san-n" id="s2SanN">${n}/${S2_SANITY.length}</span></summary>
+    <p class="s2-note">${t('s2_san_intro')}</p>
+    <ul>${S2_SANITY.map(k=>`<li><label class="s2-san-item"><input type="checkbox" data-s2-san="${k}" ${st.sanity[k]?"checked":""}><span><strong>${t('s2_san_'+k)}</strong> ${t('s2_san_'+k+'_d')}</span></label></li>`).join("")}</ul>
+    ${done ? `<p class="s2-note">${t('s2_san_after')}</p>`:""}
+  </details>`;
+}
 function s2DataMini(open){
   return `<details class="s2-datamini" ${open?"open":""}><summary>${t('s2_datapack')}</summary>${s2Table()}</details>`;
 }
@@ -977,6 +987,7 @@ function s2ViewCalc(){
     <h3 class="s2-part-title">${t('s2_calc_title')}</h3>
     <p class="muted">${t('s2_calc_intro')}</p>
     ${s2DataMini(!done)}
+    ${s2Sanity()}
     ${s2Glossary()}
     <div class="s2-calc-grid">${cards}</div>
     ${done ? `<div class="s2-result-bar"><span>${t('s2_score_num')}</span><strong>${fmtNum(res.total)} / 10</strong><em>${t('s2_readonly')}</em></div>
@@ -1282,6 +1293,12 @@ function s2SubmitInsight(timedOut){
   s2Save(); render();
 }
 
+function wireS2Sanity(app){
+  app.querySelectorAll("[data-s2-san]").forEach(cb=>cb.addEventListener("change", ()=>{
+    const st = s2(); st.sanity[cb.getAttribute("data-s2-san")] = cb.checked; saveState();
+    const n = document.getElementById("s2SanN"); if(n) n.textContent = S2_SANITY.filter(k=>st.sanity[k]).length+"/"+S2_SANITY.length;
+  }));
+}
 function wireStage2(){
   const st = s2();
   // elapsed clock (counts only while this screen is open and visible) + Part C countdown
@@ -1402,6 +1419,7 @@ function wireStage2(){
   if(ib) ib.addEventListener("input", ()=>{ st.insightText = ib.value; s2Save(); });
   const subX = document.getElementById("s2SubmitInsight");
   if(subX) subX.addEventListener("click", ()=> s2SubmitInsight(false));
+  wireS2Sanity(app);
 
   wireStageTrack();
 }
@@ -1937,8 +1955,27 @@ const DRILLS = [
     { comp:"comp_quant", opts:["a","b","c","d"], credit:{a:1} },
     { comp:"comp_strategy", opts:["a","b","c","d"], credit:{a:1}, event:{from:"drill_w2_e3_from", text:"drill_w2_e3"} },
     { comp:"comp_comm", opts:["a","b","c","d"], credit:{a:1, b:0.25, d:0.25} } ] },
+  /* v3.3 — VMC realism pack: practice dataset (Home Appliances division), separate from the Stage 2 assessment figures. */
+  { id:"d7", kind:"daily", building:"lab", comp:"comp_quant", ch:"chat", qs:[
+    { comp:"comp_quant", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_quant", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_quant", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_quant", opts:["a","b","c","d"], credit:{a:1} } ] },
+  { id:"d8", kind:"daily", building:"academy", comp:"comp_structure", ch:"mail", qs:[
+    { comp:"comp_structure", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_structure", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_structure", opts:["a","b","c","d"], credit:{a:1} } ] },
+  { id:"d9", kind:"daily", building:"hq", comp:"comp_decision", ch:"mail", qs:[
+    { comp:"comp_decision", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_decision", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_decision", opts:["a","b","c","d"], credit:{a:1} } ] },
+  { id:"w3", kind:"weekly", building:"consult", comp:"comp_strategy", ch:"mail", qs:[
+    { comp:"comp_strategy", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_strategy", opts:["a","b","c","d"], credit:{a:1}, event:{from:"drill_w3_e2_from", text:"drill_w3_e2"} },
+    { comp:"comp_strategy", opts:["a","b","c","d"], credit:{a:1} },
+    { comp:"comp_comm", opts:["a","b","c","d"], credit:{a:1} } ] },
 ];
-const DAILY_IDS = ["d1","d2","d3","d4","d5","d6"], WEEKLY_IDS = ["w1","w2"];
+const DAILY_IDS = ["d1","d2","d3","d4","d5","d6","d7","d8","d9"], WEEKLY_IDS = ["w1","w2","w3"];
 function drillById(id){ return DRILLS.find(d=>d.id===id); }
 DRILLS.forEach(d=>{ d.titleKey = "drill_"+d.id+"_title"; });
 
@@ -1962,10 +1999,10 @@ const ACHIEVEMENTS = [
 const SRC_ACH = { m1s1:["calm_pressure"], m1s2:["data_detective","evidence_first","executive_ready"], m1s3:["adaptive_leader"] };
 
 const BUILDINGS = {
-  hq:      { purpose:"bld_hq", items:[{t:"drill",id:"d2"},{t:"drill",id:"d6"},{t:"mission",id:"budgetshortfall"},{t:"adv",id:"adv_rotation"}], ms:"ms_hq", msDone:()=>state.player.level>=3 },
+  hq:      { purpose:"bld_hq", items:[{t:"drill",id:"d2"},{t:"drill",id:"d6"},{t:"drill",id:"d9"},{t:"mission",id:"budgetshortfall"},{t:"adv",id:"adv_rotation"}], ms:"ms_hq", msDone:()=>state.player.level>=3 },
   consult: { purpose:"bld_consult", items:[{t:"weekly"},{t:"mission",id:"marketentry"},{t:"adv",id:"adv_board"}], ms:"ms_consult", msDone:()=>!!career().achievements.strategic_thinker },
-  academy: { purpose:"bld_academy", items:[{t:"drill",id:"d3"},{t:"drill",id:"d5"},{t:"mission",id:"frameworks101"}], ms:"ms_academy", msDone:()=>["d3","d5"].every(id=>(career().attempts[id]||[]).length) },
-  lab:     { purpose:"bld_lab", items:[{t:"drill",id:"d1"},{t:"drill",id:"d4"},{t:"mission",id:"breakeven"},{t:"adv",id:"adv_margin"}], ms:"ms_lab", msDone:()=>!!career().achievements.data_detective },
+  academy: { purpose:"bld_academy", items:[{t:"drill",id:"d3"},{t:"drill",id:"d5"},{t:"drill",id:"d8"},{t:"mission",id:"frameworks101"}], ms:"ms_academy", msDone:()=>["d3","d5"].every(id=>(career().attempts[id]||[]).length) },
+  lab:     { purpose:"bld_lab", items:[{t:"drill",id:"d1"},{t:"drill",id:"d4"},{t:"drill",id:"d7"},{t:"mission",id:"breakeven"},{t:"adv",id:"adv_margin"}], ms:"ms_lab", msDone:()=>!!career().achievements.data_detective },
   arena:   { purpose:"bld_arena", items:[{t:"stage",n:1},{t:"stage",n:2},{t:"stage",n:3}], ms:"ms_arena", msDone:()=>!!state.stage2.completed },
 };
 
@@ -2315,6 +2352,18 @@ function goalCard(){
   </div>`;
 }
 
+/* v3.3 — real-world ladders (illustrative, from VMC's Management Consulting Handbook). CASECRAFT ranks are simulated. */
+function careerPathsCard(){
+  const path = (key, steps, time) => `<div class="cc-path"><h4>${t(key)}</h4><ol>${steps.map(s=>`<li>${t(s)}</li>`).join("")}</ol><p class="s2-note">${t(time)}</p></div>`;
+  return `<section class="card cc-span cc-paths">
+    <h3>${t('path_title')}</h3>
+    <div class="cc-path-grid">
+      ${path('path_mc', ['path_mc1','path_mc2','path_mc3','path_mc4','path_mc5'], 'path_mc_time')}
+      ${path('path_mt', ['path_mt1','path_mt2','path_mt3','path_mt4','path_mt5'], 'path_mt_time')}
+    </div>
+    <p class="s2-note">${t('path_note')}</p>
+  </section>`;
+}
 function viewProfile(){
   const recommended = MISSIONS.find(m=>m.id==="first90");
   const stats = COMPS.map(compStats);
@@ -2386,6 +2435,8 @@ function viewProfile(){
           ${journal.length ? journal.map(([k,r])=>`<div class="cc-journal"><strong>${esc(srcLabel(k))}</strong>${["good","miss","next"].map(x=>r[x]?`<p><span>${t('refl_'+x)}</span> ${esc(r[x])}</p>`:"").join("")}</div>`).join("") : `<p class="muted">${t('prof_journal_none')}</p>`}
         </section>
 
+        ${careerPathsCard()}
+
         <section class="card cc-span">
           <h3>${t('prof_achievements')}</h3>
           <div class="cc-ach-grid">${ACHIEVEMENTS.map(a=>achievementCard(a.id)).join("")}</div>
@@ -2410,6 +2461,14 @@ function openDrill(id){
   if(!c.run || c.run.id!==id || c.run.finished) c.run = { id, i:0, answers:{}, locked:{}, finished:false, startedAt:localDate() };
   nav("drill");
 }
+/* v3.3 — options were always shown a, b, c, d with the best answer first. Show them in a stable,
+   per-question shuffled order (same order every time for the same question, so nothing jumps on re-render). */
+function drillOrder(id, i, opts){
+  let h = 2166136261; for(const ch of id+":"+i){ h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  const a = opts.slice();
+  for(let k=a.length-1;k>0;k--){ h = (Math.imul(h, 1103515245) + 12345) >>> 0; const j = h % (k+1); [a[k],a[j]] = [a[j],a[k]]; }
+  return a;
+}
 function viewDrill(){
   const c = career(), run = c.run, d = run && drillById(run.id);
   if(!d){ return viewProfile(); }
@@ -2424,7 +2483,7 @@ function viewDrill(){
     blocks.push(`<article class="cc-dq ${locked?'locked':''}">
       <span class="cc-dq-n">${tf('drill_q',{i:i+1, n})} · ${t(q.comp)}</span>
       <h4>${t(key)}</h4>
-      <div class="s2-opts single">${q.opts.map(o=>{
+      <div class="s2-opts single">${drillOrder(d.id, i, q.opts).map(o=>{
         const sel = ans===o, best = (q.credit[o]||0)===1, part = (q.credit[o]||0)>0 && !best;
         const mark = locked ? (best?"key-good":part?"key-part":sel?"key-bad":"") : "";
         return `<button class="s2-opt ${sel?'sel':''} ${mark}" data-dq="${i}" data-val="${o}" ${locked?"disabled":""} aria-pressed="${sel}"><span class="s2-opt-box"></span><span>${t(key+"_"+o)}</span></button>`;
@@ -3282,7 +3341,7 @@ const S3_DEFAULT = {
   initial:null,            // snapshot { alloc, strategy } taken when the first decision is submitted
   event:{ delivered:false, at:null, mode:null, alloc:null, strategy:null, reason:"", confirmed:false },
   rec:{ impact:"", risks:"", actions:"", kpis:"" },
-  completed:false, score:null, duration:0, xpAwarded:false, xpInfo:null,
+  completed:false, score:null, duration:0, xpAwarded:false, xpInfo:null, selfcheck:{},
 };
 function s3(){ return state.stage3; }
 function normalizeStage3(raw){
@@ -3292,6 +3351,7 @@ function normalizeStage3(raw){
   st.rec = Object.assign(structuredClone(S3_DEFAULT.rec), src.rec||{});
   st.event = Object.assign(structuredClone(S3_DEFAULT.event), src.event||{});
   st.alloc = (src.alloc && typeof src.alloc==="object") ? src.alloc : {};
+  st.selfcheck = (src.selfcheck && typeof src.selfcheck==="object") ? Object.assign({}, src.selfcheck) : {};
   if(!S3_VIEWS.includes(st.view)) st.view = "brief";
   if(!S3_VIEWS.includes(st.phase)) st.phase = "brief";
   return st;
@@ -3596,6 +3656,14 @@ function s3ViewEvent(){
     ${!done && !canConfirm ? `<p class="s2-note">${t('s3_event_need')}</p>`:""}
   </section>`;
 }
+/* v3.3 — optional self-review before submitting (manual ticks, unscored: ticking a box proves nothing about the text). */
+const S3_SELF = ["ans","figs","risk","next"];
+function s3SelfInner(){
+  const st = s3(), sc = st.selfcheck || {}, n = S3_SELF.filter(k=>sc[k]).length;
+  return `<div class="s3-coach-head"><strong>${t('s3_coach_title')}</strong><span id="s3SelfN">${n}/${S3_SELF.length}</span></div>
+    <ul>${S3_SELF.map(k=>`<li><label class="s2-san-item"><input type="checkbox" data-s3-self="${k}" ${sc[k]?"checked":""} ${st.completed?"disabled":""}><span>${t('s3_coach_'+k)}</span></label></li>`).join("")}</ul>
+    <p class="s2-note">${t('s3_coach_note')}</p>`;
+}
 function s3ViewRecommend(){
   const st = s3(), done = st.completed, alloc = s3FinalAlloc(), strat = s3FinalStrategy();
   const ready = S3_REC.every(k=>s3W(st.rec[k])>=3);
@@ -3610,6 +3678,7 @@ function s3ViewRecommend(){
       ${s3Field("s3actions","s3_rec_actions","s3_rec_actions_h", st.rec.actions, done, 3)}
       ${s3Field("s3kpis","s3_rec_kpis","s3_rec_kpis_h", st.rec.kpis, done)}
     </div>
+    <aside class="s3-coach" id="s3Coach">${s3SelfInner()}</aside>
     <div class="s2-actions">
       ${done ? `<button class="btn btn-primary btn-lg" data-s3-go="summary">${t('s2_see_summary')}</button>`
              : `<button class="btn btn-primary btn-lg" id="s3Submit" ${ready?"":"disabled"}>${t('s3_submit')}</button>`}
@@ -3776,6 +3845,10 @@ function wireStage3(){
   const sd = document.getElementById("s3SubmitDecision"); if(sd) sd.addEventListener("click", s3SubmitDecision);
   const ce = document.getElementById("s3ConfirmEvent"); if(ce) ce.addEventListener("click", s3ConfirmEvent);
   const su = document.getElementById("s3Submit"); if(su) su.addEventListener("click", ()=>{ s3Complete(); saveState(); render(); window.scrollTo(0,0); });
+  app.querySelectorAll("[data-s3-self]").forEach(cb=>cb.addEventListener("change", ()=>{
+    if(st.completed) return; st.selfcheck[cb.getAttribute("data-s3-self")] = cb.checked; saveState();
+    const n = document.getElementById("s3SelfN"); if(n) n.textContent = S3_SELF.filter(k=>st.selfcheck[k]).length+"/"+S3_SELF.length;
+  }));
   wireStageTrack();
 }
 
@@ -3837,6 +3910,163 @@ function saveState(){
 let state = migrateState(loadState());
 migrateCareer(state);
 migrateStage1Updates(state.stage1);
+/* ============================= v3.3 — VMC realism pack (strings) ============================= */
+Object.assign(I18N.en, {
+  s2_san_title:"Before you calculate", s2_san_intro:"Self-check only, no effect on your score. Professionals check these three things before touching a number, and one after.",
+  s2_san_unit:"Unit:", s2_san_unit_d:"Is it an amount, a percentage, or percentage points?",
+  s2_san_base:"Baseline:", s2_san_base_d:"Which period is the reference you divide by?",
+  s2_san_group:"Comparison group:", s2_san_group_d:"Are you comparing like with like (same year, same definition)?",
+  s2_san_mag:"After:", s2_san_mag_d:"Does the result make sense in size and direction?",
+  s2_san_after:"Reviewing your answers? Re-run the last check on any you missed: most errors are a wrong base or a % read as points.",
+  s3_coach_title:"Self-review before you submit", s3_coach_note:"Optional and unscored. Tick only what your note really does.",
+  s3_coach_ans:"Leads with a one-sentence conclusion", s3_coach_figs:"Gives two reasons backed by figures",
+  s3_coach_risk:"Names one key risk or assumption to validate", s3_coach_next:"Ends with one concrete next step",
+  path_title:"Real-world career paths", path_mc:"Management Consulting", path_mt:"Management Trainee",
+  path_mc1:"Analyst", path_mc2:"Associate", path_mc3:"Manager", path_mc4:"Principal", path_mc5:"Partner",
+  path_mt1:"MT rotation", path_mt2:"Functional placement", path_mt3:"Assistant Manager", path_mt4:"Manager", path_mt5:"Senior leadership",
+  path_mc_time:"Illustrative accelerated path: 8–9 years or longer.", path_mt_time:"Rotation takes about 1–1.5 years; illustrative path to senior leadership: 7–10 years or longer.",
+  path_note:"Titles, promotion criteria and timelines vary by employer and individual performance. CASECRAFT ranks are simulated, not professional certifications.",
+
+  drill_d7_title:"Read the chart right", drill_d7_from:"Line Manager · Home Appliances", drill_d7_role:"Teams · 10:05",
+  drill_d7_msg:"Practice data, Home Appliances division. Q1 → Q2: revenue 80 → 92, operating profit 12 → 9.2 (same currency unit), operating margin 15% → 10%, on-time delivery 96% → 88%. Check units, baseline and comparison group before you conclude.",
+  drill_d7_q1:"By how many percentage points did operating margin fall?",
+  drill_d7_q1_a:"5 percentage points", drill_d7_q1_b:"33.3 percentage points", drill_d7_q1_c:"10 percentage points", drill_d7_q1_d:"2.8 percentage points",
+  drill_d7_q1_exp:"Subtract the two rates: 15% − 10% = 5 pp. 33.3% is the relative change, and 2.8 is the profit change in currency, not a rate.",
+  drill_d7_q2:"Which calculation correctly measures the relative change in operating profit?",
+  drill_d7_q2_a:"(9.2 − 12) ÷ 12 × 100", drill_d7_q2_b:"(9.2 − 12) ÷ 9.2 × 100", drill_d7_q2_c:"(12 − 9.2) ÷ 12 × 100", drill_d7_q2_d:"(9.2 − 12) ÷ 92 × 100",
+  drill_d7_q2_exp:"Q1 is the baseline, so divide by 12: profit fell about 23.3%. Swapping the sign hides that it is a fall.",
+  drill_d7_q3:"Before comparing on-time delivery across quarters, what should you verify?",
+  drill_d7_q3_a:"Both quarters cover comparable deliveries and use the same definition.", drill_d7_q3_b:"Both quarters had exactly the same number of orders.",
+  drill_d7_q3_c:"Both quarters had equal revenue.", drill_d7_q3_d:"That delivery improved in Q2.",
+  drill_d7_q3_exp:"A rate is comparable when the population and the definition match; equal sample sizes are not required.",
+  drill_d7_q4:"Which quick check confirms the Q2 margin is plausible?",
+  drill_d7_q4_a:"92 × 10% ≈ 9.2", drill_d7_q4_b:"92 × 15% ≈ 9.2", drill_d7_q4_c:"80 × 10% ≈ 9.2", drill_d7_q4_d:"9.2 × 10% ≈ 92",
+  drill_d7_q4_exp:"Revenue × margin should give back operating profit for the same quarter: 92 × 10% = 9.2.",
+
+  drill_d8_title:"Evidence, not assumptions", drill_d8_from:"Finance Business Partner", drill_d8_role:"Email · 09:15",
+  drill_d8_msg:"Practice memo, Home Appliances division: revenue rose 15% versus Q1. Operating profit fell 23.3%. On-time delivery fell from 96% to 88%, and customer complaints increased. The causes are still under investigation. Judge each statement using only this memo.",
+  drill_d8_q1:"\"Revenue was higher in Q2 than in Q1.\"",
+  drill_d8_q1_a:"True: the memo states a 15% increase.", drill_d8_q1_b:"False: operating profit fell.", drill_d8_q1_c:"Cannot say: absolute revenue is missing.", drill_d8_q1_d:"True: complaints increased.",
+  drill_d8_q1_exp:"The stated growth answers it directly; absolute revenue isn't needed.",
+  drill_d8_q2:"\"On-time delivery improved in Q2.\"",
+  drill_d8_q2_a:"False: it fell from 96% to 88%.", drill_d8_q2_b:"True: revenue increased.", drill_d8_q2_c:"Cannot say: order volumes are unknown.", drill_d8_q2_d:"False: profit fell 23.3%.",
+  drill_d8_q2_exp:"The delivery rate contradicts the statement, whatever the order volumes were.",
+  drill_d8_q3:"\"Late deliveries caused the fall in operating profit.\"",
+  drill_d8_q3_a:"Cannot say: causation has not been established.", drill_d8_q3_b:"True: both measures got worse.", drill_d8_q3_c:"False: revenue increased.", drill_d8_q3_d:"True: complaints also rose.",
+  drill_d8_q3_exp:"Two trends moving together don't prove one caused the other, and the memo says causes are still being checked. Don't add outside assumptions.",
+
+  drill_d9_title:"Is the data enough?", drill_d9_from:"Line Manager · Home Appliances", drill_d9_role:"Email · 14:20",
+  drill_d9_msg:"Before you answer me, tell me whether we actually have enough information. Treat each question on its own. (Practice data, Home Appliances division.)",
+  drill_d9_q1:"Can you calculate Q2 operating margin? (I) Q2 revenue was 92. (II) Q2 operating profit was 9.2.",
+  drill_d9_q1_a:"Both statements together are sufficient.", drill_d9_q1_b:"Statement I alone is sufficient.", drill_d9_q1_c:"Statement II alone is sufficient.", drill_d9_q1_d:"Even both together are not enough.",
+  drill_d9_q1_exp:"Margin = operating profit ÷ revenue, so you need both, and both are enough.",
+  drill_d9_q2:"Can you calculate the relative change in operating profit? (I) Operating profit was 12 in Q1 and 9.2 in Q2. (II) Revenue grew 15%.",
+  drill_d9_q2_a:"Statement I alone is sufficient.", drill_d9_q2_b:"Statement II alone is sufficient.", drill_d9_q2_c:"Both statements are required.", drill_d9_q2_d:"Even both together are not enough.",
+  drill_d9_q2_exp:"Start and end values of profit are all you need; revenue growth is irrelevant here.",
+  drill_d9_q3:"Can you conclude that late deliveries caused more complaints? (I) On-time delivery fell from 96% to 88%. (II) Complaints increased.",
+  drill_d9_q3_a:"Even both together are not enough.", drill_d9_q3_b:"Statement I alone is sufficient.", drill_d9_q3_c:"Statement II alone is sufficient.", drill_d9_q3_d:"Both together establish causation.",
+  drill_d9_q3_exp:"Aggregate trends can't establish cause. You'd need, for example, complaint reasons linked to late orders.",
+
+  drill_w3_title:"When your hypothesis fails", drill_w3_from:"Engagement Manager", drill_w3_role:"Email · Monday 08:45",
+  drill_w3_msg:"The CFO says Home Appliances operating profit dropped sharply last quarter. My hunch is that sales are falling. Can you investigate and update me before lunch? (Practice data.)",
+  drill_w3_q1:"What should you investigate first?",
+  drill_w3_q1_a:"Compare revenue and operating costs across both quarters.", drill_w3_q1_b:"Recommend a marketing campaign right away.",
+  drill_w3_q1_c:"Interview unhappy customers first.", drill_w3_q1_d:"Benchmark office costs against competitors.",
+  drill_w3_q1_exp:"Splitting profit into revenue and costs tests the hunch quickly and shows where the fall comes from.",
+  drill_w3_e2_from:"Finance team · Teams", drill_w3_e2:"Latest report: revenue actually rose 15%, but operating profit fell 23.3% and margin went from 15% to 10%. On-time delivery 96% → 88%; complaints up. Manager: \"Does this change your hypothesis?\"",
+  drill_w3_q2:"What is the best response to the new evidence?",
+  drill_w3_q2_a:"Shift the focus to margin pressure: costs, prices and sales mix.", drill_w3_q2_b:"Keep the falling-sales hypothesis as it is.",
+  drill_w3_q2_c:"Conclude that delivery problems caused the whole profit drop.", drill_w3_q2_d:"Revenue growth shows the business is healthy.",
+  drill_w3_q2_exp:"Revenue growth refutes the falling-sales hunch. Drop it calmly and move to profitability drivers.",
+  drill_w3_q3:"Which analysis best tests your revised hypothesis?",
+  drill_w3_q3_a:"A profit bridge: split the change into price, sales mix and cost drivers.", drill_w3_q3_b:"Read complaints without looking at financial data.",
+  drill_w3_q3_c:"Recommend cutting every department's budget equally.", drill_w3_q3_d:"Collect more revenue totals without looking at margins.",
+  drill_w3_q3_exp:"A profit bridge shows which drivers matter most before you recommend anything.",
+  drill_w3_q4:"Which update to your manager is strongest?",
+  drill_w3_q4_a:"Profitability is the issue, not sales: revenue +15% but profit −23.3%. Delivery may contribute but isn't proven. Next: a profit bridge by Wednesday.",
+  drill_w3_q4_b:"Revenue is growing, so we should invest more in sales to win share.",
+  drill_w3_q4_c:"Delivery failures caused the profit fall; replace the logistics provider now.",
+  drill_w3_q4_d:"Several metrics moved. I need more analysis before I can recommend anything.",
+  drill_w3_q4_exp:"Lead with the conclusion, back it with two figures, flag what's unproven, and propose a concrete next step.",
+});
+Object.assign(I18N.vi, {
+  s2_san_title:"Trước khi tính toán", s2_san_intro:"Chỉ để tự kiểm tra, không ảnh hưởng điểm. Người làm nghề kiểm tra ba điều này trước khi tính, và một điều sau khi tính.",
+  s2_san_unit:"Đơn vị:", s2_san_unit_d:"Giá trị tuyệt đối, phần trăm hay điểm phần trăm?",
+  s2_san_base:"Kỳ gốc:", s2_san_base_d:"Bạn chia cho kỳ nào làm mốc so sánh?",
+  s2_san_group:"Nhóm so sánh:", s2_san_group_d:"Có đang so sánh tương đương (cùng kỳ, cùng định nghĩa) không?",
+  s2_san_mag:"Sau khi tính:", s2_san_mag_d:"Kết quả có hợp lý về độ lớn và chiều thay đổi không?",
+  s2_san_after:"Đang xem lại bài? Chạy lại bước kiểm tra cuối cho các câu sai: phần lớn lỗi là chia sai kỳ gốc hoặc đọc % thành điểm phần trăm.",
+  s3_coach_title:"Tự rà soát trước khi nộp", s3_coach_note:"Không bắt buộc, không tính điểm. Chỉ tick những gì ghi chú của bạn thực sự làm được.",
+  s3_coach_ans:"Mở đầu bằng kết luận một câu", s3_coach_figs:"Có hai lý do dựa trên số liệu",
+  s3_coach_risk:"Nêu một rủi ro hoặc giả định quan trọng cần kiểm chứng", s3_coach_next:"Kết thúc bằng một bước tiếp theo cụ thể",
+  path_title:"Lộ trình nghề nghiệp thực tế", path_mc:"Tư vấn quản trị", path_mt:"Quản trị viên tập sự (MT)",
+  path_mc1:"Analyst", path_mc2:"Associate", path_mc3:"Manager", path_mc4:"Principal", path_mc5:"Partner",
+  path_mt1:"Luân chuyển phòng ban", path_mt2:"Bố trí vào bộ phận chuyên môn", path_mt3:"Trợ lý quản lý", path_mt4:"Quản lý", path_mt5:"Lãnh đạo cấp cao",
+  path_mc_time:"Lộ trình nhanh minh họa: 8–9 năm hoặc lâu hơn.", path_mt_time:"Luân chuyển khoảng 1–1,5 năm; lộ trình minh họa lên lãnh đạo cấp cao: 7–10 năm hoặc lâu hơn.",
+  path_note:"Chức danh, tiêu chí thăng tiến và thời gian thực tế phụ thuộc vào doanh nghiệp và năng lực cá nhân. Cấp bậc trong CASECRAFT chỉ mang tính mô phỏng, không phải chứng chỉ nghề nghiệp.",
+
+  drill_d7_title:"Đọc biểu đồ chính xác", drill_d7_from:"Quản lý trực tiếp · Điện gia dụng", drill_d7_role:"Teams · 10:05",
+  drill_d7_msg:"Dữ liệu luyện tập, khối Điện gia dụng. Q1 → Q2: doanh thu 80 → 92, lợi nhuận hoạt động 12 → 9,2 (cùng đơn vị tiền tệ), biên lợi nhuận hoạt động 15% → 10%, giao hàng đúng hạn 96% → 88%. Kiểm tra đơn vị, kỳ gốc và nhóm so sánh trước khi kết luận.",
+  drill_d7_q1:"Biên lợi nhuận hoạt động giảm bao nhiêu điểm phần trăm?",
+  drill_d7_q1_a:"5 điểm phần trăm", drill_d7_q1_b:"33,3 điểm phần trăm", drill_d7_q1_c:"10 điểm phần trăm", drill_d7_q1_d:"2,8 điểm phần trăm",
+  drill_d7_q1_exp:"Lấy hiệu hai tỷ lệ: 15% − 10% = 5 đpt. 33,3% là mức thay đổi tương đối, còn 2,8 là mức giảm lợi nhuận tính bằng tiền, không phải tỷ lệ.",
+  drill_d7_q2:"Phép tính nào đo đúng mức thay đổi tương đối của lợi nhuận hoạt động?",
+  drill_d7_q2_a:"(9,2 − 12) ÷ 12 × 100", drill_d7_q2_b:"(9,2 − 12) ÷ 9,2 × 100", drill_d7_q2_c:"(12 − 9,2) ÷ 12 × 100", drill_d7_q2_d:"(9,2 − 12) ÷ 92 × 100",
+  drill_d7_q2_exp:"Q1 là kỳ gốc nên chia cho 12: lợi nhuận giảm khoảng 23,3%. Đảo dấu sẽ che mất việc đây là mức giảm.",
+  drill_d7_q3:"Trước khi so sánh tỷ lệ giao hàng đúng hạn giữa hai quý, bạn cần xác minh điều gì?",
+  drill_d7_q3_a:"Hai quý có nhóm đơn hàng tương đương và cùng định nghĩa chỉ số.", drill_d7_q3_b:"Hai quý có số đơn hàng bằng nhau.",
+  drill_d7_q3_c:"Hai quý có doanh thu bằng nhau.", drill_d7_q3_d:"Giao hàng đã cải thiện trong Q2.",
+  drill_d7_q3_exp:"Một tỷ lệ so sánh được khi nhóm đo và định nghĩa giống nhau; không cần cỡ mẫu bằng nhau.",
+  drill_d7_q4:"Phép kiểm tra nhanh nào xác nhận biên lợi nhuận Q2 là hợp lý?",
+  drill_d7_q4_a:"92 × 10% ≈ 9,2", drill_d7_q4_b:"92 × 15% ≈ 9,2", drill_d7_q4_c:"80 × 10% ≈ 9,2", drill_d7_q4_d:"9,2 × 10% ≈ 92",
+  drill_d7_q4_exp:"Doanh thu × biên lợi nhuận phải ra lại lợi nhuận hoạt động của cùng quý: 92 × 10% = 9,2.",
+
+  drill_d8_title:"Suy luận dựa trên bằng chứng", drill_d8_from:"Chuyên viên Tài chính đối tác", drill_d8_role:"Email · 09:15",
+  drill_d8_msg:"Bản ghi nhớ luyện tập, khối Điện gia dụng: doanh thu tăng 15% so với Q1. Lợi nhuận hoạt động giảm 23,3%. Tỷ lệ giao hàng đúng hạn giảm từ 96% xuống 88%, và khiếu nại của khách hàng tăng. Nguyên nhân vẫn đang được xác minh. Đánh giá từng nhận định chỉ dựa trên bản ghi nhớ này.",
+  drill_d8_q1:"\"Doanh thu Q2 cao hơn Q1.\"",
+  drill_d8_q1_a:"Đúng: bản ghi nhớ nêu mức tăng 15%.", drill_d8_q1_b:"Sai: lợi nhuận hoạt động giảm.", drill_d8_q1_c:"Không thể kết luận: thiếu doanh thu tuyệt đối.", drill_d8_q1_d:"Đúng: khiếu nại tăng.",
+  drill_d8_q1_exp:"Mức tăng đã nêu trả lời trực tiếp; không cần doanh thu tuyệt đối.",
+  drill_d8_q2:"\"Tỷ lệ giao hàng đúng hạn được cải thiện trong Q2.\"",
+  drill_d8_q2_a:"Sai: tỷ lệ giảm từ 96% xuống 88%.", drill_d8_q2_b:"Đúng: doanh thu tăng.", drill_d8_q2_c:"Không thể kết luận: chưa biết số đơn hàng.", drill_d8_q2_d:"Sai: lợi nhuận giảm 23,3%.",
+  drill_d8_q2_exp:"Tỷ lệ giao hàng bác bỏ trực tiếp nhận định, bất kể số đơn hàng.",
+  drill_d8_q3:"\"Giao hàng trễ là nguyên nhân khiến lợi nhuận hoạt động giảm.\"",
+  drill_d8_q3_a:"Không thể kết luận: chưa xác lập quan hệ nhân quả.", drill_d8_q3_b:"Đúng: cả hai chỉ số đều xấu đi.", drill_d8_q3_c:"Sai: doanh thu tăng.", drill_d8_q3_d:"Đúng: khiếu nại cũng tăng.",
+  drill_d8_q3_exp:"Hai xu hướng cùng xảy ra không chứng minh cái này gây ra cái kia, và bản ghi nhớ nói nguyên nhân còn đang xác minh. Đừng tự thêm giả định bên ngoài.",
+
+  drill_d9_title:"Dữ liệu đã đủ chưa?", drill_d9_from:"Quản lý trực tiếp · Điện gia dụng", drill_d9_role:"Email · 14:20",
+  drill_d9_msg:"Trước khi trả lời, cho tôi biết mình đã thực sự đủ thông tin chưa. Xét từng câu độc lập. (Dữ liệu luyện tập, khối Điện gia dụng.)",
+  drill_d9_q1:"Có tính được biên lợi nhuận hoạt động Q2 không? (I) Doanh thu Q2 là 92. (II) Lợi nhuận hoạt động Q2 là 9,2.",
+  drill_d9_q1_a:"Kết hợp cả hai dữ kiện là đủ.", drill_d9_q1_b:"Chỉ dữ kiện I là đủ.", drill_d9_q1_c:"Chỉ dữ kiện II là đủ.", drill_d9_q1_d:"Cả hai dữ kiện vẫn không đủ.",
+  drill_d9_q1_exp:"Biên = lợi nhuận hoạt động ÷ doanh thu, nên cần cả hai, và cả hai là đủ.",
+  drill_d9_q2:"Có tính được mức thay đổi tương đối của lợi nhuận hoạt động không? (I) Lợi nhuận hoạt động Q1 là 12, Q2 là 9,2. (II) Doanh thu tăng 15%.",
+  drill_d9_q2_a:"Chỉ dữ kiện I là đủ.", drill_d9_q2_b:"Chỉ dữ kiện II là đủ.", drill_d9_q2_c:"Cần kết hợp cả hai dữ kiện.", drill_d9_q2_d:"Cả hai dữ kiện vẫn không đủ.",
+  drill_d9_q2_exp:"Chỉ cần lợi nhuận đầu kỳ và cuối kỳ; mức tăng doanh thu không liên quan.",
+  drill_d9_q3:"Có kết luận được giao hàng trễ làm khiếu nại tăng không? (I) Giao hàng đúng hạn giảm từ 96% xuống 88%. (II) Khiếu nại tăng.",
+  drill_d9_q3_a:"Cả hai dữ kiện vẫn không đủ.", drill_d9_q3_b:"Chỉ dữ kiện I là đủ.", drill_d9_q3_c:"Chỉ dữ kiện II là đủ.", drill_d9_q3_d:"Kết hợp cả hai chứng minh quan hệ nhân quả.",
+  drill_d9_q3_exp:"Xu hướng tổng hợp không chứng minh nhân quả. Cần thêm bằng chứng, ví dụ lý do khiếu nại gắn với các đơn giao trễ.",
+
+  drill_w3_title:"Khi giả thuyết ban đầu bị bác bỏ", drill_w3_from:"Engagement Manager", drill_w3_role:"Email · Thứ Hai 08:45",
+  drill_w3_msg:"CFO báo lợi nhuận hoạt động khối Điện gia dụng giảm mạnh quý trước. Tôi đoán là doanh số đang giảm. Bạn điều tra và cập nhật cho tôi trước giờ trưa nhé? (Dữ liệu luyện tập.)",
+  drill_w3_q1:"Bạn nên kiểm tra điều gì đầu tiên?",
+  drill_w3_q1_a:"So sánh doanh thu và chi phí hoạt động giữa hai quý.", drill_w3_q1_b:"Đề xuất chiến dịch marketing ngay.",
+  drill_w3_q1_c:"Phỏng vấn khách hàng không hài lòng trước.", drill_w3_q1_d:"So sánh chi phí văn phòng với đối thủ.",
+  drill_w3_q1_exp:"Tách lợi nhuận thành doanh thu và chi phí giúp kiểm định nhanh giả thuyết và chỉ ra mức giảm đến từ đâu.",
+  drill_w3_e2_from:"Phòng Tài chính · Teams", drill_w3_e2:"Báo cáo mới nhất: doanh thu thực tế tăng 15%, nhưng lợi nhuận hoạt động giảm 23,3% và biên giảm từ 15% xuống 10%. Giao hàng đúng hạn 96% → 88%; khiếu nại tăng. Quản lý: \"Thông tin này có làm thay đổi giả thuyết của bạn không?\"",
+  drill_w3_q2:"Phản ứng tốt nhất trước bằng chứng mới là gì?",
+  drill_w3_q2_a:"Chuyển trọng tâm sang áp lực biên lợi nhuận: chi phí, giá bán và cơ cấu doanh thu.", drill_w3_q2_b:"Giữ nguyên giả thuyết doanh số giảm.",
+  drill_w3_q2_c:"Kết luận giao hàng gây ra toàn bộ mức giảm lợi nhuận.", drill_w3_q2_d:"Doanh thu tăng chứng tỏ doanh nghiệp đang ổn.",
+  drill_w3_q2_exp:"Doanh thu tăng bác bỏ giả thuyết doanh số giảm. Bình tĩnh bỏ nó và chuyển sang các yếu tố sinh lời.",
+  drill_w3_q3:"Phân tích nào kiểm định tốt nhất giả thuyết mới?",
+  drill_w3_q3_a:"Profit bridge: phân rã biến động lợi nhuận theo giá, cơ cấu doanh thu và chi phí.", drill_w3_q3_b:"Đọc khiếu nại mà không xem dữ liệu tài chính.",
+  drill_w3_q3_c:"Đề xuất cắt ngân sách đồng đều mọi phòng ban.", drill_w3_q3_d:"Thu thêm số tổng doanh thu mà không xem biên lợi nhuận.",
+  drill_w3_q3_exp:"Profit bridge cho thấy yếu tố nào tác động lớn nhất trước khi bạn đề xuất bất cứ điều gì.",
+  drill_w3_q4:"Cập nhật nào gửi quản lý thuyết phục nhất?",
+  drill_w3_q4_a:"Vấn đề là khả năng sinh lời, không phải doanh số: doanh thu +15% nhưng lợi nhuận −23,3%. Giao hàng có thể góp phần nhưng chưa được chứng minh. Bước tiếp: profit bridge trước thứ Tư.",
+  drill_w3_q4_b:"Doanh thu đang tăng, nên đầu tư thêm cho bán hàng để giành thị phần.",
+  drill_w3_q4_c:"Giao hàng thất bại gây ra mức giảm lợi nhuận; thay nhà cung cấp logistics ngay.",
+  drill_w3_q4_d:"Nhiều chỉ số đã thay đổi. Tôi cần phân tích thêm rồi mới đề xuất được.",
+  drill_w3_q4_exp:"Nêu kết luận trước, dẫn hai con số, nói rõ điều chưa chứng minh, và đề xuất một bước tiếp theo cụ thể.",
+});
 function t(key){ return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key; }
 
 /* ============================= Data ============================= */
@@ -5147,6 +5377,19 @@ render();
   .iso-grid{grid-template-columns:repeat(2,1fr)}
   .brief-stats{gap:16px;flex-wrap:wrap}
 }
+/* v3.3 — VMC realism pack */
+.s2-sanity{margin:16px 0;border:1px solid var(--line);border-radius:12px;background:var(--sand-50)}
+.s2-sanity summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size:.86rem;min-height:44px;display:flex;align-items:center;gap:8px}
+.s2-sanity > :not(summary){margin:0 14px 12px}
+.s2-sanity ul,.s3-coach ul{list-style:none;padding:0;display:grid;gap:8px}
+.s2-san-n{margin-left:auto;font-weight:600;font-size:.8rem;opacity:.75}
+.s2-san-item{display:flex;gap:10px;align-items:flex-start;min-height:44px;cursor:pointer;font-size:.88rem;line-height:1.4}
+.s2-san-item input{width:20px;height:20px;flex:0 0 20px;margin-top:2px}
+.s3-coach{margin:12px 0;padding:12px 14px;border:1px dashed var(--line);border-radius:12px;background:var(--sand-50)}
+.s3-coach-head{display:flex;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:.9rem}
+.cc-path-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:8px}
+.cc-path h4{margin:0 0 6px;font-size:.95rem}
+.cc-path ol{margin:0;padding-left:20px;display:grid;gap:4px;font-size:.88rem}
 </style>
 </body>
 </html>
