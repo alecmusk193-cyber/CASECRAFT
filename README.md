@@ -6,7 +6,7 @@ An interactive business simulation and career development platform for aspiring 
 
 CASECRAFT puts you in a stylized corporate city at the fictional company **Meridian Group**. You work through realistic missions (in-tray prioritisation, quantitative analysis, written management insight), build evidence across seven business competencies, and progress through illustrative career ranks. Everything is available in **English and Vietnamese**.
 
-## Current version: v3.2 (Stage 3)
+## Current version: v4.0.1 (3D Career World)
 
 - **Mission 001 — "The First 90 Days"**
   - Stage 1: In-tray prioritisation (Email / Teams / Call inbox).
@@ -15,7 +15,7 @@ CASECRAFT puts you in a stylized corporate city at the fictional company **Merid
   - Stages 4–5: previews only.
 - **Rule-based scoring** with transparent criteria (not AI), per-field worked solutions, and a Learning Mode.
 - **Career progression:** 8 illustrative ranks gated by XP *and* demonstrated competencies; XP is paid once per source via a ledger (no farming).
-- **Interactive Career World:** Corporate HQ, Consulting Hub, Business Academy, Data Lab, Assessment Arena.
+- **3D Career World (v4.0):** a Three.js campus with Corporate HQ, Consulting Hub, Business Academy, Data Lab and Assessment Arena. Drag to rotate, pinch or Ctrl+scroll to zoom, tap a building and your avatar walks over and opens it. Falls back to the 2D map automatically if WebGL or the CDN is unavailable, and starts in 2D for players who prefer reduced motion.
 - **Practice loop:** rotating daily drills, weekly cases with mid-case events, weekly goals, flexible consistency tracking, reflection journal, performance-based achievements.
 - **Performance profile:** competency levels, trends, evidence log.
 - **New players** start clean as a Business Intern with a short onboarding; a separate **demo profile** (stored apart from real progress) is available for presentations.
@@ -25,7 +25,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full details.
 
 ## Running it
 
-CASECRAFT is a single self-contained HTML file (vanilla HTML/CSS/JS, no build step, no backend, no dependencies).
+CASECRAFT is a single self-contained HTML file (vanilla HTML/CSS/JS, no build step, no backend). The only external dependency is Three.js 0.160.0, loaded from a CDN (unpkg, then jsDelivr) when the 3D Career World opens; without it the game runs fully on the 2D map.
 
 - **Simplest:** open `index.html` in a modern browser.
 - **Or serve locally:**
@@ -107,9 +107,13 @@ npx playwright install chromium
 npm test
 ```
 
-The suites are `regression-v3.test.js` (Stages 1–2, XP, drills, saves, mobile), `v31-players.test.js` (new/returning players, demo mode, Stage 1 timing, evidence) and `stage3.test.js` (Stage 3 flow, scoring battery, VI, mobile). Output goes to `tests/output/`.
+The suites are `regression-v3.test.js` (Stages 1–2, XP, drills, saves, mobile), `v31-players.test.js` (new/returning players, demo mode, Stage 1 timing, evidence) `stage3.test.js` (Stage 3 flow, scoring battery, VI, mobile) and `world3d.test.js` (3D campus: loading, tap-to-open, walk cancelling, lock state, render-loop pausing, 2D toggle, CDN/WebGL fallbacks incl. runtime context loss and hanging CDNs, reduced motion, keyboard, VI, 375px touch and pinch, legacy saves). The 3D suite serves the locally installed `three` package, so it runs offline. Output goes to `tests/output/`.
 
 ## Screenshots
+
+| 3D Career World | 3D World on mobile |
+|---|---|
+| ![3D world](docs/screenshots/w3d_desktop.png) | ![3D mobile](docs/screenshots/w3d_mobile_world.png) |
 
 | Career World panel | Performance profile |
 |---|---|

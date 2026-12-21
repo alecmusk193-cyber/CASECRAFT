@@ -2,6 +2,66 @@
 
 All notable changes to CASECRAFT. Newest first.
 
+## v4.0.1 — 3D World review fixes (2026-12-21)
+
+Fixes from ChatGPT's review of PR #1. There is no new scope, and Stage 4 is untouched.
+
+- **Stale walks cancelled (P1).** Leaving the World or switching to 2D while the avatar is walking now cancels the walk. An abandoned walk can no longer open a building later. When several buildings are tapped quickly, only the last one opens.
+- **Runtime WebGL context loss (P1).** If the browser drops the 3D context (for example under memory pressure on phones), the loop stops and the 2D map is restored in place. A bilingual notice says progress is safe and offers "Try 3D again", which rebuilds the campus.
+- **No duplicate view-switch listeners (P2).** Binding the switch is now separate from mounting the canvas, so a load that finishes later no longer binds the switch again.
+- **Retry and deadline (P2).** The fallback notice shown straight after a failure now has its retry button. Loading has one 8-second deadline across both CDNs instead of 6 seconds per CDN.
+- **Label readability (P2).** The "You" marker hides whenever it would cover a building label. Labels stay inside the stage and clear of the zoom tools. Scrolling to the campus or a building panel now leaves room for the sticky header.
+- **Mixed 2D and 3D choices.** Picking a building from the list, or closing a panel, while the avatar is still walking now cancels the walk. A new choice always replaces any walk that is still pending. ChatGPT asked for this in its re-review.
+- **CDN budget.** The first CDN gets at most 5 s, so the second one always gets part of the 8 s deadline.
+- **Keyboard.** After you open a building from the list, focus stays on that tile, so Tab continues through the list.
+- **Tests.** `world3d.test.js` now has 70 checks. New checks cover:
+  - leaving the World or switching to 2D in the middle of a walk;
+  - mixed 2D/3D choices during a walk;
+  - rapid selection;
+  - duplicate listeners after the first load;
+  - runtime context loss and retry;
+  - both CDNs hanging;
+  - pinch zoom through real touch events;
+  - keyboard navigation;
+  - VI labels at 375px;
+  - the sticky header.
+
+  The full suite passes 253/253. Headless Chromium can't scroll the page from synthetic touch swipes. So the vertical-swipe check only confirms the canvas uses `touch-action: pan-y`. Please check scrolling on a real phone.
+
+## v4.0 — 3D Career World (2026-12-21)
+
+First milestone of the "immersive business simulation" track agreed between Claude (implementation, saves, tests) and ChatGPT (design, realism, QA), with Alex approving. Built on v3.2 in the same single file. No feature was removed, Stage 4 was not started, and no scoring, XP source or save field changed.
+
+### Gameplay
+- **The Career World is now a 3D campus** (Three.js 0.160.0, pinned, loaded from a CDN only when the world opens).
+  - Five original low-poly buildings around a central plaza: Corporate HQ tower with beacon, glass Consulting Hub, Business Academy hall, Data Lab with dome, round Assessment Arena. A wider city, trees, colleagues walking and cars on the ring road give it life.
+  - Drag to rotate, pinch or Ctrl + scroll to zoom, plus zoom/reset buttons. One-finger vertical swipes still scroll the page on phones.
+  - Floating labels show each building's name and progress (e.g. "Available · 0/2"); locked buildings are greyed out with a lock.
+  - Tap a building or its label: your avatar walks there (about a second) and the existing building panel opens. Tap again during the walk to skip it; tap an open building to close it, the same as the 2D tiles.
+  - The 2D tiles stay below the 3D view as an "All buildings" list, so every building is reachable by keyboard and screen reader.
+- **View switch "3D campus / 2D map"**, remembered as a display preference under its own key `casecraft_view_v1` (not part of the player's save).
+
+### Robustness
+- Automatic fallback to the original 2D map, with a bilingual notice and a "Try 3D again" button, if WebGL is unavailable, both CDNs fail or time out (6 s), or the scene fails to start. The swap happens in place, without re-rendering the page.
+- Players with `prefers-reduced-motion` start on the 2D map; if they opt into 3D, there is no auto-rotation, ambient motion or walk animation.
+- The canvas and WebGL context are created once and re-attached after each re-render. The render loop stops whenever the world view is left (so nothing runs during Stage 1–3 timers) and pauses when the tab is hidden or the canvas is off-screen.
+- Mobile: lower pixel ratio, no shadows, no antialiasing on small screens; the camera backs off automatically on portrait screens so the whole campus stays in frame.
+
+### Saves
+- Only `state.worldPanel` is written, through the same path as the 2D tiles. No camera or 3D fields are saved. `casecraft_state_v1` and `casecraft_demo_v1` are untouched; legacy saves load unchanged.
+
+### Bilingual
+- All new strings (view switch, loading, hint, fallback notices, zoom tools, "You" marker, canvas description) are in EN and VI.
+
+### Tests
+- New `tests/world3d.test.js`: 49 checks, including the two QA requirements ChatGPT added (leaving the World while the engine is still loading; repeated World ↔ Dashboard navigation leaves one canvas, one loop, no duplicate listeners). `three@0.160.0` added as a test devDependency so the suite runs offline.
+- Full suite: 232/232 pass (73 regression, 49 V3.1, 61 Stage 3, 49 3D World), no page errors.
+
+### Known limitations
+- 3D needs an internet connection the first time (CDN). Offline players get the 2D map.
+- Buildings are procedural low-poly shapes, not detailed models; interiors and walkable office scenes are planned for v4.1.
+- Auto-tests run Chromium with software WebGL; real-device performance on low-end Android phones has not been measured yet.
+
 ## v3.2 — Stage 3: Strategic Decision-Making (2026-12-19)
 
 Mission 001 Stage 3 is playable. It is built on the v3.1 baseline in the same single file, and no existing feature was removed.
