@@ -2608,7 +2608,7 @@ function wireCareer(){
   if(ge) ge.addEventListener("click", ()=>{ const g = currentGoal(); if(g) g.editing = true; render(); });
   // world building panel
   const bc = document.getElementById("ccBldClose");
-  if(bc) bc.addEventListener("click", ()=>{ state.worldPanel = null; saveState(); render(); });
+  if(bc) bc.addEventListener("click", ()=>{ cc3d.api?.cancelWalk(); state.worldPanel = null; saveState(); render(); });
   app.querySelectorAll("[data-bld-missions]").forEach(b=>b.addEventListener("click", ()=>{
     const loc = LOCATIONS.find(l=>l.id===b.getAttribute("data-bld-missions"));
     state.worldPanel = null;
@@ -4268,6 +4268,7 @@ function wireView(){
     app.querySelectorAll(".iso-tile").forEach(btn=>{
       btn.addEventListener("click", ()=>{
         const locId = btn.getAttribute("data-loc");
+        cc3d.api?.cancelWalk(); // the list choice is newer than any 3D walk in progress
         state.worldPanel = state.worldPanel===locId ? null : locId; saveState(); render();
         app.querySelector(`.iso-tile[data-loc="${locId}"]`)?.focus({ preventScroll:true }); // keep keyboard position after re-render
         document.getElementById("ccBld")?.scrollIntoView({behavior:"smooth", block:"nearest"});
@@ -4498,7 +4499,7 @@ async function cc3dLoad(){
   const deadline = Date.now() + CC3D_DEADLINE_MS;
   let THREE = null;
   for(const url of CC3D_URLS){
-    const left = deadline - Date.now(); if(left <= 0) break;
+    const left = Math.min(deadline - Date.now(), url===CC3D_URLS[0] ? 5000 : Infinity); if(left <= 0) break;
     try{
       THREE = await Promise.race([ import(url), new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), left)) ]);
       if(THREE && THREE.WebGLRenderer) break; THREE = null;
@@ -4780,8 +4781,10 @@ function cc3dBuild(THREE){
 
   /* ---- walking ---- */
   let walk = null; // { id, from, to, t, dur, open }
+  function cancelWalk(){ if(walk){ avatar.position.copy(walk.to); avatar.position.y = 0; walk = null; } }
   function walkTo(id, open){
     const b = B[id]; if(!b) return;
+    walk = null; // a new choice always replaces a pending one
     const to = b.door.clone(); const from = avatar.position.clone();
     const dist = from.distanceTo(to);
     if(reduce || dist < .3){ avatar.position.copy(to); faceTo(b.group.position); if(open) arrive(id); return; }
@@ -4883,7 +4886,7 @@ function cc3dBuild(THREE){
   }
   function resume(){ if(running) return; running = true; resize(); last = performance.now(); raf = requestAnimationFrame(frame); }
   // Leaving the World (or switching to 2D) cancels a walk in progress: an animation never overrides a newer decision.
-  function pause(){ running = false; cancelAnimationFrame(raf); if(walk){ avatar.position.copy(walk.to); avatar.position.y = 0; walk = null; } }
+  function pause(){ running = false; cancelAnimationFrame(raf); cancelWalk(); }
   function dispose(){ pause(); wrap.remove(); io && io.disconnect(); ro && ro.disconnect(); geos.forEach(g=>g.dispose()); mats.forEach(m=>m.dispose()); texs.forEach(x=>x.dispose()); renderer.dispose(); }
 
   cc3d.wrap = wrap;
@@ -4892,7 +4895,7 @@ function cc3dBuild(THREE){
     sync, resume, pause, dispose, select,
     get frames(){ return frames; }, get walking(){ return !!walk; },
     screenPos(id){ const b = B[id]; if(!b) return null; placeCamera(); camera.updateMatrixWorld(); const r = canvas.getBoundingClientRect(); const p = project(new THREE.Vector3(b.group.position.x, b.top*.45, b.group.position.z)); return { x:r.left+p.x, y:r.top+p.y }; },
-    freeze(){ autoSpin = false; },
+    freeze(){ autoSpin = false; }, cancelWalk,
     get radius(){ return cam.radius; },
     get walkingTo(){ return walk ? walk.id : null; },
   };

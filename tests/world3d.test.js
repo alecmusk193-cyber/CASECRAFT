@@ -136,6 +136,15 @@ const THREE_RE = /three@0\.160\.0\/build\/three\.module\.min\.js/;
   await p.waitForFunction(()=>state.worldPanel!==null, null, { timeout:4000 }); await p.waitForTimeout(1500);
   assert(await p.evaluate(()=>state.worldPanel)==='academy', 'rapid selection ends on the last building chosen only ('+await p.evaluate(()=>state.worldPanel)+')');
   await p.evaluate(()=>{ state.worldPanel = null; saveState(); render(); });
+  // mixed 2D/3D: a list action during a 3D walk wins
+  await p.click('.iso-tile[data-loc="hq"]'); await p.waitForTimeout(1600);
+  await tapBuilding(p, 'consult');
+  assert(await p.evaluate(()=>window.__cc3d.api.walkingTo)==='consult', 'walk to Consulting Hub in progress while HQ is open');
+  await p.click('#ccBldClose'); await p.waitForTimeout(1600);
+  assert(await p.evaluate(()=>state.worldPanel)===null, 'closing the panel during a 3D walk cancels it (Consulting Hub does not open later)');
+  await tapBuilding(p, 'lab'); await p.click('.iso-tile[data-loc="academy"]'); await p.waitForTimeout(1600);
+  assert(await p.evaluate(()=>state.worldPanel)==='academy', 'choosing from the list during a 3D walk wins over the walk');
+  await p.evaluate(()=>{ state.worldPanel = null; saveState(); render(); });
   // first-load listener duplication: count renders caused by one click on the switch, on a page whose engine just loaded
   const q = await mk(null, { tag:'dup: ' });
   await newPlayerWorld(q);

@@ -11,9 +11,12 @@ Fixes from ChatGPT's review of PR #1. There is no new scope, and Stage 4 is unto
 - **No duplicate view-switch listeners (P2).** Binding the switch is now separate from mounting the canvas, so a load that finishes later no longer binds the switch again.
 - **Retry and deadline (P2).** The fallback notice shown straight after a failure now has its retry button. Loading has one 8-second deadline across both CDNs instead of 6 seconds per CDN.
 - **Label readability (P2).** The "You" marker hides whenever it would cover a building label. Labels stay inside the stage and clear of the zoom tools. Scrolling to the campus or a building panel now leaves room for the sticky header.
+- **Mixed 2D and 3D choices.** Picking a building from the list, or closing a panel, while the avatar is still walking now cancels the walk. A new choice always replaces any walk that is still pending. ChatGPT asked for this in its re-review.
+- **CDN budget.** The first CDN gets at most 5 s, so the second one always gets part of the 8 s deadline.
 - **Keyboard.** After you open a building from the list, focus stays on that tile, so Tab continues through the list.
-- **Tests.** `world3d.test.js` now has 67 checks. New checks cover:
+- **Tests.** `world3d.test.js` now has 70 checks. New checks cover:
   - leaving the World or switching to 2D in the middle of a walk;
+  - mixed 2D/3D choices during a walk;
   - rapid selection;
   - duplicate listeners after the first load;
   - runtime context loss and retry;
@@ -23,7 +26,7 @@ Fixes from ChatGPT's review of PR #1. There is no new scope, and Stage 4 is unto
   - VI labels at 375px;
   - the sticky header.
 
-  The full suite passes 250/250. Headless Chromium can't scroll the page from synthetic touch swipes. So the vertical-swipe check only confirms the canvas uses `touch-action: pan-y`. Please check scrolling on a real phone.
+  The full suite passes 253/253. Headless Chromium can't scroll the page from synthetic touch swipes. So the vertical-swipe check only confirms the canvas uses `touch-action: pan-y`. Please check scrolling on a real phone.
 
 ## v4.0 — 3D Career World (2026-12-21)
 
