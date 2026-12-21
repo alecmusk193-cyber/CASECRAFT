@@ -109,6 +109,17 @@ const THREE_RE = /three@0\.160\.0\/build\/three\.module\.min\.js/;
   await p.evaluate(()=>nav('world')); await p.waitForTimeout(500);
   assert(await p.evaluate(()=>window.__cc3d.api.frames) > fb, 'loop resumes on returning to the world');
 
+  // repeated World ↔ Dashboard navigation: one canvas, one loop, one set of labels
+  for(let i=0;i<6;i++){ await p.evaluate(()=>nav('dashboard')); await p.evaluate(()=>nav('world')); }
+  await p.waitForTimeout(400);
+  const dup = await p.evaluate(()=>({ canvases:document.querySelectorAll('canvas').length, labels:document.querySelectorAll('.w3d-label').length, wraps:document.querySelectorAll('.w3d-wrap').length }));
+  assert(dup.canvases===1 && dup.labels===5 && dup.wraps===1, 'repeated World → Dashboard → World keeps one canvas, one wrap, five labels: '+JSON.stringify(dup));
+  const r1 = await p.evaluate(()=>window.__cc3d.api.frames); await p.waitForTimeout(1000); const r2 = await p.evaluate(()=>window.__cc3d.api.frames);
+  assert(r2-r1 < 90, 'only one animation loop runs after repeated navigation ('+(r2-r1)+' frames/s)');
+  await p.click('.iso-tile[data-loc="hq"]'); await p.waitForTimeout(100);
+  const opens = await p.evaluate(()=>state.worldPanel);
+  assert(opens==='hq', 'a single click still toggles once after repeated navigation (no duplicate listeners)');
+
   // ---------- 4. 2D toggle is remembered as a display preference only
   await p.click('[data-w3d-pref="2d"]');
   assert(await p.locator('#w3dHost').count()===0 && await p.locator('.iso-stage:not(.is-compact)').count()===1, '2D toggle shows the original map');
@@ -133,6 +144,21 @@ const THREE_RE = /three@0\.160\.0\/build\/three\.module\.min\.js/;
   assert((await p.textContent('.w3d-fail')).includes('2D map') && await p.locator('.iso-stage:not(.is-compact) .iso-tile').count()===5, 'fallback shows a notice and the full 2D map');
   await p.click('[data-loc="hq"]'); assert((await p.textContent('#ccBld')).includes('Corporate HQ'), '2D tiles work after the fallback');
   await shot(p, 'w3d_fallback_cdn');
+  await p.close();
+
+  // ---------- 6b. leaving the World while the engine is still loading (stale async mount)
+  p = await mk(null, { tag:'stale: ' });
+  if(THREE_FILE){ await p.unroute(THREE_RE); await p.route(THREE_RE, async r=>{ await new Promise(res=>setTimeout(res, 1500)); r.fulfill({ status:200, contentType:'application/javascript', body:fs.readFileSync(THREE_FILE) }); }); }
+  await p.goto(url); await p.evaluate(()=>{ localStorage.clear(); sessionStorage.clear(); }); await p.reload();
+  await p.evaluate(()=>{ state.onboarded = true; state.view='world'; render(); });
+  assert(await status(p)==='loading', 'engine is loading when the player leaves');
+  await p.evaluate(()=>nav('dashboard'));
+  await settle(p); await p.waitForTimeout(300);
+  assert(await p.locator('canvas').count()===0 && await p.evaluate(()=>state.view)==='dashboard', 'a late-finishing load does not mount a canvas on the Dashboard');
+  const fs1 = await p.evaluate(()=>window.__cc3d.api ? window.__cc3d.api.frames : 0); await p.waitForTimeout(500);
+  assert(await p.evaluate(()=>window.__cc3d.api ? window.__cc3d.api.frames : 0)===fs1, 'no loop runs after a stale load');
+  await p.evaluate(()=>nav('world')); await p.waitForTimeout(400);
+  assert(await p.locator('#w3dHost canvas').count()===1, 'returning to the World mounts the loaded campus');
   await p.close();
 
   // ---------- 7. no WebGL → fallback

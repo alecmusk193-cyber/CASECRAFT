@@ -28,8 +28,8 @@ First milestone of the "immersive business simulation" track agreed between Clau
 - All new strings (view switch, loading, hint, fallback notices, zoom tools, "You" marker, canvas description) are in EN and VI.
 
 ### Tests
-- New `tests/world3d.test.js`: 42 checks. `three@0.160.0` added as a test devDependency so the suite runs offline.
-- Full suite: 225/225 pass (73 regression, 49 V3.1, 61 Stage 3, 42 3D World), no page errors.
+- New `tests/world3d.test.js`: 49 checks, including the two QA requirements ChatGPT added (leaving the World while the engine is still loading; repeated World ↔ Dashboard navigation leaves one canvas, one loop, no duplicate listeners). `three@0.160.0` added as a test devDependency so the suite runs offline.
+- Full suite: 232/232 pass (73 regression, 49 V3.1, 61 Stage 3, 49 3D World), no page errors.
 
 ### Known limitations
 - 3D needs an internet connection the first time (CDN). Offline players get the 2D map.
