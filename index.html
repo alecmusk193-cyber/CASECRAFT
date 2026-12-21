@@ -3955,6 +3955,7 @@ function render(){
   wireView();
   wireCareer();
   wireV31();
+  cc3dAfterRender();
 }
 
 /* ============================= Views ============================= */
@@ -4036,7 +4037,8 @@ function viewWorld(){
         <button class="btn btn-secondary" data-nav="missions">${t('missions_title')}</button>
       </div>
       ${isDemo() ? "" : nextStepCard()}
-      <div class="iso-stage">
+      ${cc3dWorldBar()}
+      <div class="iso-stage ${cc3dWants()?'is-compact':''}">
         <div class="iso-ground"></div>
         <div class="iso-grid">${tiles}</div>
       </div>
@@ -4381,6 +4383,489 @@ function wireMissionStage1(){
   });
 
   wireStageTrack();
+}
+
+/* ============================= V4.0 — 3D Career World (Three.js) ============================= */
+/* The 3D campus is a view layer only. It reads LOCATIONS, state.unlockedLevel, buildingItems() and state.worldPanel,
+   and writes nothing but state.worldPanel, through the same path as the 2D tiles. Camera and animation state are never
+   saved, so casecraft_state_v1 is untouched. If WebGL is missing or the CDN fails, the 2D map is used instead. */
+Object.assign(I18N.en, {
+  w3d_view:"View", w3d_toggle_3d:"3D campus", w3d_toggle_2d:"2D map",
+  w3d_loading:"Loading the 3D Meridian campus…",
+  w3d_hint:"Drag to rotate · pinch or Ctrl + scroll to zoom · tap a building",
+  w3d_fail_webgl:"This device can't show 3D (WebGL is unavailable), so the 2D map is shown instead.",
+  w3d_fail_cdn:"The 3D engine couldn't load (offline or blocked), so the 2D map is shown instead.",
+  w3d_fail_init:"The 3D view hit an error, so the 2D map is shown instead.",
+  w3d_retry:"Try 3D again",
+  w3d_quick:"All buildings",
+  w3d_zoom_in:"Zoom in", w3d_zoom_out:"Zoom out", w3d_reset:"Reset view",
+  w3d_you:"You",
+  w3d_canvas_label:"3D map of the Meridian campus. The same buildings are listed below as buttons.",
+});
+Object.assign(I18N.vi, {
+  w3d_view:"Chế độ xem", w3d_toggle_3d:"Khuôn viên 3D", w3d_toggle_2d:"Bản đồ 2D",
+  w3d_loading:"Đang tải khuôn viên Meridian 3D…",
+  w3d_hint:"Kéo để xoay · chụm hai ngón hoặc Ctrl + cuộn để phóng to · chạm vào một tòa nhà",
+  w3d_fail_webgl:"Thiết bị này không hiển thị được 3D (không có WebGL), nên đang dùng bản đồ 2D.",
+  w3d_fail_cdn:"Không tải được bộ máy 3D (mất mạng hoặc bị chặn), nên đang dùng bản đồ 2D.",
+  w3d_fail_init:"Chế độ 3D gặp lỗi, nên đang dùng bản đồ 2D.",
+  w3d_retry:"Thử lại 3D",
+  w3d_quick:"Tất cả tòa nhà",
+  w3d_zoom_in:"Phóng to", w3d_zoom_out:"Thu nhỏ", w3d_reset:"Đặt lại góc nhìn",
+  w3d_you:"Bạn",
+  w3d_canvas_label:"Bản đồ 3D khuôn viên Meridian. Các tòa nhà cũng được liệt kê bên dưới dạng nút bấm.",
+});
+
+const CC3D_URLS = [
+  "https://unpkg.com/three@0.160.0/build/three.module.min.js",
+  "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js",
+];
+const CC3D_PREF_KEY = "casecraft_view_v1"; // display preference only; never part of a player's save
+const cc3d = { status:"idle", reason:null, wrap:null, api:null };
+window.__cc3d = cc3d; // read by the automated tests
+
+function cc3dReducedMotion(){ try{ return matchMedia("(prefers-reduced-motion: reduce)").matches; }catch(e){ return false; } }
+function cc3dPref(){
+  try{ const v = localStorage.getItem(CC3D_PREF_KEY); if(v==="2d"||v==="3d") return v; }catch(e){}
+  return cc3dReducedMotion() ? "2d" : "3d";
+}
+function cc3dSetPref(v){ try{ localStorage.setItem(CC3D_PREF_KEY, v); }catch(e){} }
+function cc3dWants(){ return cc3dPref()==="3d" && cc3d.status!=="failed"; }
+function cc3dHasWebGL(){
+  try{ const c = document.createElement("canvas"); return !!(window.WebGLRenderingContext && (c.getContext("webgl2") || c.getContext("webgl"))); }
+  catch(e){ return false; }
+}
+
+/* Markup for the view switch and the 3D host; called from viewWorld(). */
+function cc3dWorldBar(){
+  const want = cc3dPref()==="3d";
+  const failNote = cc3d.status==="failed" && want
+    ? `<p class="w3d-fail" role="status">${t('w3d_fail_'+cc3d.reason)} <button class="btn btn-text btn-sm" id="w3dRetry">${t('w3d_retry')}</button></p>` : "";
+  return `<div class="w3d-bar" role="group" aria-label="${t('w3d_view')}">
+      <button class="w3d-seg ${cc3dWants()?'on':''}" data-w3d-pref="3d" aria-pressed="${cc3dWants()}">${t('w3d_toggle_3d')}</button>
+      <button class="w3d-seg ${!cc3dWants()?'on':''}" data-w3d-pref="2d" aria-pressed="${!cc3dWants()}">${t('w3d_toggle_2d')}</button>
+    </div>${failNote}
+    ${cc3dWants() ? `<div class="w3d-stage" id="w3dHost"><div class="w3d-msg">${t('w3d_loading')}</div></div><h3 class="w3d-quick-title">${t('w3d_quick')}</h3>` : ""}`;
+}
+
+/* Runs after every render(). Attaches the persistent canvas to the new host, or starts loading. */
+function cc3dAfterRender(){
+  app.querySelectorAll("[data-w3d-pref]").forEach(b=>b.addEventListener("click", ()=>{
+    const v = b.getAttribute("data-w3d-pref"); cc3dSetPref(v);
+    if(v==="3d" && cc3d.status==="failed"){ cc3d.status = "idle"; cc3d.reason = null; }
+    render();
+  }));
+  const rt = document.getElementById("w3dRetry");
+  if(rt) rt.addEventListener("click", ()=>{ cc3d.status = "idle"; cc3d.reason = null; cc3dSetPref("3d"); render(); });
+  const host = document.getElementById("w3dHost");
+  if(!host){ if(cc3d.api) cc3d.api.pause(); return; }
+  if(cc3d.status==="ready"){ host.innerHTML = ""; host.appendChild(cc3d.wrap); cc3d.api.sync(); cc3d.api.resume(); }
+  else if(cc3d.status==="idle") cc3dLoad();
+}
+
+function cc3dFail(reason, err){
+  if(err) console.warn("[CASECRAFT 3D]", reason, err);
+  cc3d.status = "failed"; cc3d.reason = reason;
+  // Swap to the 2D map in place, without a full re-render, so nothing the player is doing is interrupted.
+  const host = document.getElementById("w3dHost");
+  if(host){
+    const note = document.createElement("p"); note.className = "w3d-fail"; note.setAttribute("role","status");
+    note.textContent = t('w3d_fail_'+reason); host.replaceWith(note);
+    app.querySelector(".w3d-quick-title")?.remove();
+    app.querySelector(".iso-stage")?.classList.remove("is-compact");
+    app.querySelectorAll("[data-w3d-pref]").forEach(b=>{ const on = b.getAttribute("data-w3d-pref")==="2d"; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  }
+}
+
+async function cc3dLoad(){
+  cc3d.status = "loading";
+  if(!cc3dHasWebGL()) return cc3dFail("webgl");
+  let THREE = null;
+  for(const url of CC3D_URLS){
+    try{
+      THREE = await Promise.race([ import(url), new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), 6000)) ]);
+      if(THREE && THREE.WebGLRenderer) break; THREE = null;
+    }catch(e){ THREE = null; }
+  }
+  if(!THREE) return cc3dFail("cdn");
+  try{ cc3d.api = cc3dBuild(THREE); }
+  catch(e){ return cc3dFail("init", e); }
+  cc3d.status = "ready";
+  cc3dAfterRender();
+}
+
+function cc3dBuild(THREE){
+  const small = Math.min(innerWidth, innerHeight) < 600;
+  const reduce = cc3dReducedMotion();
+  const C = { navy900:0x0f1a30, navy800:0x172544, navy700:0x223256, navy600:0x324670, sand50:0xf6f1e7, sand100:0xefe6d3,
+    sand200:0xe3d5b8, orange:0xd97a3f, orangeL:0xe8945f, grass:0xb9c79a, road:0x6f7584, plaza:0xdccfb4 };
+
+  /* ---- renderer, scene, camera ---- */
+  const wrap = document.createElement("div"); wrap.className = "w3d-wrap";
+  const renderer = new THREE.WebGLRenderer({ antialias:!small, powerPreference:"low-power" });
+  renderer.setPixelRatio(Math.min(devicePixelRatio||1, small ? 1.5 : 2));
+  renderer.shadowMap.enabled = !small; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const canvas = renderer.domElement; canvas.className = "w3d-canvas";
+  canvas.setAttribute("role","img"); canvas.setAttribute("aria-label", t('w3d_canvas_label'));
+  const labels = document.createElement("div"); labels.className = "w3d-labels";
+  const tools = document.createElement("div"); tools.className = "w3d-tools";
+  const hint = document.createElement("div"); hint.className = "w3d-hint";
+  wrap.append(canvas, labels, tools, hint);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xf3ead9);
+  scene.fog = new THREE.Fog(0xf3ead9, 70, 140);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 300);
+
+  scene.add(new THREE.HemisphereLight(0xfff6e6, 0x8a7a62, 1.15));
+  const sun = new THREE.DirectionalLight(0xfff1dc, 1.7);
+  sun.position.set(28, 46, 22);
+  if(renderer.shadowMap.enabled){
+    sun.castShadow = true; sun.shadow.mapSize.set(1024,1024);
+    Object.assign(sun.shadow.camera, { left:-34, right:34, top:34, bottom:-34, near:10, far:120 });
+    sun.shadow.bias = -0.0008;
+  }
+  scene.add(sun);
+
+  const geos = [], mats = [], texs = [];
+  const mat = (color, extra) => { const m = new THREE.MeshStandardMaterial(Object.assign({ color, roughness:.82, metalness:.04 }, extra||{})); mats.push(m); return m; };
+  const geo = g => { geos.push(g); return g; };
+  const mesh = (g, m, cast=true, recv=true) => { const o = new THREE.Mesh(geo(g), m); o.castShadow = cast; o.receiveShadow = recv; return o; };
+
+  /* window facade texture, drawn once per style */
+  function facade(base, lit, cols, rows, litRatio){
+    const c = document.createElement("canvas"); c.width = 128; c.height = 256;
+    const x = c.getContext("2d"); x.fillStyle = base; x.fillRect(0,0,128,256);
+    const cw = 128/cols, rh = 256/rows; let seed = cols*31+rows*7;
+    const rnd = ()=>{ seed = (seed*9301+49297)%233280; return seed/233280; };
+    for(let r=0;r<rows;r++) for(let k=0;k<cols;k++){
+      x.fillStyle = rnd() < litRatio ? lit : "rgba(255,255,255,.16)";
+      x.fillRect(k*cw+cw*.18, r*rh+rh*.2, cw*.64, rh*.55);
+    }
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; texs.push(tex); return tex;
+  }
+  const facNavy = facade("#223256", "#f6d9a8", 6, 14, .55);
+  const facBlue = facade("#324670", "#cfe0f5", 5, 12, .6);
+  const facSand = facade("#efe6d3", "#324670", 7, 5, .9);
+  const facDark = facade("#172544", "#e8945f", 6, 8, .35);
+
+  /* ---- ground, plaza, roads, trees ---- */
+  const ground = mesh(new THREE.PlaneGeometry(240, 240), mat(C.sand200), false, true);
+  ground.rotation.x = -Math.PI/2; scene.add(ground);
+  const lawn = mesh(new THREE.CircleGeometry(31.5, 48), mat(C.grass), false, true);
+  lawn.rotation.x = -Math.PI/2; lawn.position.y = .02; scene.add(lawn);
+  const plaza = mesh(new THREE.CircleGeometry(7.5, 40), mat(C.plaza), false, true);
+  plaza.rotation.x = -Math.PI/2; plaza.position.y = .05; scene.add(plaza);
+  const ringRoad = mesh(new THREE.RingGeometry(26, 29.5, 64), mat(C.road), false, true);
+  ringRoad.rotation.x = -Math.PI/2; ringRoad.position.y = .04; scene.add(ringRoad);
+  const fountain = mesh(new THREE.CylinderGeometry(1.8, 2, .6, 24), mat(C.sand100)); fountain.position.y = .3; scene.add(fountain);
+  const water = mesh(new THREE.CylinderGeometry(1.5, 1.5, .1, 24), mat(0x7fa8c9, { roughness:.2, metalness:.1 }), false); water.position.y = .62; scene.add(water);
+
+  // the wider city around the campus: plain low-poly blocks that fade into the fog
+  const blockG = geo(new THREE.BoxGeometry(1,1,1)), blockMs = [mat(0xd8ccb4), mat(0xc9c2b4), mat(0x8d97ad), mat(0xe6dcc8)];
+  const outer = mesh(new THREE.RingGeometry(31.5, 90, 48), mat(0xcfc6b2), false, true); outer.rotation.x = -Math.PI/2; outer.position.y = .01; scene.add(outer);
+  for(let i=0;i<46;i++){
+    const a = i/46*Math.PI*2 + (i%2)*.06, r = 40 + (i*37%5)*4.5, h = 2 + (i*53%9)*.8;
+    const blk = new THREE.Mesh(blockG, blockMs[i%4]); blk.scale.set(4 + (i%3)*1.2, h, 4 + (i*7%3)*1.2);
+    blk.position.set(Math.cos(a)*r, h/2, Math.sin(a)*r); blk.rotation.y = -a; blk.receiveShadow = true; scene.add(blk);
+  }
+
+  const LAYOUT = { hq:[0,-15], consult:[-14,-5], lab:[14,-5], academy:[-9,11], arena:[9,11] };
+  const pathMat = mat(C.plaza);
+  Object.values(LAYOUT).forEach(([x,z])=>{
+    const len = Math.hypot(x,z) - 4;
+    const p = mesh(new THREE.PlaneGeometry(2.6, len), pathMat, false, true);
+    p.rotation.x = -Math.PI/2; p.rotation.z = Math.atan2(x, z) ; // align along the spoke
+    p.position.set(x/2, .045, z/2); scene.add(p);
+  });
+
+  const trunkM = mat(0x7a5b3e), leafM = mat(0x6f8f5a), leaf2M = mat(0x8aa56c);
+  const trunkG = geo(new THREE.CylinderGeometry(.18, .24, 1.4, 6)), crownG = geo(new THREE.ConeGeometry(1.1, 2.6, 7));
+  for(let i=0;i<34;i++){
+    const a = i/34*Math.PI*2 + (i%3)*.05, r = 22.5 + (i%4)*.9;
+    const tr = new THREE.Group();
+    const tk = new THREE.Mesh(trunkG, trunkM); tk.position.y = .7; tk.castShadow = true;
+    const cr = new THREE.Mesh(crownG, i%2?leafM:leaf2M); cr.position.y = 2.4; cr.castShadow = true;
+    tr.add(tk, cr); tr.position.set(Math.cos(a)*r, 0, Math.sin(a)*r); tr.scale.setScalar(.8 + (i%5)*.12); scene.add(tr);
+  }
+
+  /* ---- buildings: original low-poly designs, one per career path ---- */
+  const B = {}; // id -> { group, meshes, top, door, baseColors }
+  function withFacade(w,h,d,tex,repY,topColor){
+    tex = tex.clone(); tex.needsUpdate = true; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(Math.max(1,Math.round(w/4)), repY); texs.push(tex);
+    const side = mat(0xffffff, { map:tex }), top = mat(topColor);
+    return mesh(new THREE.BoxGeometry(w,h,d), [side, side, top, top, side, side]);
+  }
+  const builders = {
+    hq(g){ // headquarters tower on a podium, with a beacon
+      const pod = withFacade(10, 3, 10, facSand, 1, C.sand100); pod.position.y = 1.5; g.add(pod);
+      const tw = withFacade(6.5, 17, 6.5, facNavy, 4, C.navy700); tw.position.y = 3 + 8.5; g.add(tw);
+      const cap = withFacade(4.5, 3, 4.5, facNavy, 1, C.navy600); cap.position.y = 20 + 1.5; g.add(cap);
+      const mast = mesh(new THREE.CylinderGeometry(.12,.12,3,6), mat(C.sand100)); mast.position.y = 24.5; g.add(mast);
+      const beacon = mesh(new THREE.SphereGeometry(.45, 12, 10), mat(C.orange, { emissive:C.orange, emissiveIntensity:.8 }), false); beacon.position.y = 26.1; g.add(beacon);
+      g.userData.beacon = beacon; return 27;
+    },
+    consult(g){ // glass consulting tower with a chart band
+      const tw = withFacade(6, 14, 6, facBlue, 4, C.navy600); tw.position.y = 7; g.add(tw);
+      const top = mesh(new THREE.CylinderGeometry(0, 4.3, 3.2, 4), mat(C.navy700)); top.rotation.y = Math.PI/4; top.position.y = 15.6; g.add(top);
+      const band = mesh(new THREE.BoxGeometry(6.2, .5, 6.2), mat(C.orange)); band.position.y = 9.5; g.add(band);
+      const wing = withFacade(4, 6, 8, facBlue, 2, C.navy700); wing.position.set(4.6, 3, .5); g.add(wing);
+      return 17.5;
+    },
+    academy(g){ // learning hall with pitched roof and a floating emblem
+      const hall = withFacade(11, 5, 7, facSand, 1, C.sand100); hall.position.y = 2.5; g.add(hall);
+      const roof = mesh(new THREE.CylinderGeometry(0, 7.4, 3.4, 4), mat(C.navy700)); roof.rotation.y = Math.PI/4; roof.scale.set(1.05,1,.68); roof.position.y = 6.7; g.add(roof);
+      for(let k=-2;k<=2;k++){ const col = mesh(new THREE.CylinderGeometry(.28,.28,4.6,8), mat(C.sand50)); col.position.set(k*2.1, 2.3, 3.9); g.add(col); }
+      const gem = mesh(new THREE.OctahedronGeometry(1), mat(C.orange, { emissive:C.orange, emissiveIntensity:.35 })); gem.position.y = 10.2; g.add(gem);
+      g.userData.spin = gem; return 11.5;
+    },
+    lab(g){ // data lab with an observation dome and server tanks
+      const blk = withFacade(9, 7, 8, facDark, 2, C.navy800); blk.position.y = 3.5; g.add(blk);
+      const dome = mesh(new THREE.SphereGeometry(3, 24, 12, 0, Math.PI*2, 0, Math.PI/2), mat(0xbcd3ea, { roughness:.25, metalness:.2, transparent:true, opacity:.85 })); dome.position.y = 7; g.add(dome);
+      [-5.6, 5.6].forEach(x=>{ const tk = mesh(new THREE.CylinderGeometry(1,1,5,16), mat(C.orange)); tk.position.set(x, 2.5, -1.5); g.add(tk); });
+      const dish = mesh(new THREE.CylinderGeometry(1.2,.2,.5,16), mat(C.sand100)); dish.position.set(2.8, 7.6, 2.4); dish.rotation.x = .6; g.add(dish);
+      return 10.5;
+    },
+    arena(g){ // assessment arena: round hall with an orange crown
+      const hall = mesh(new THREE.CylinderGeometry(5.6, 6, 5, 32), mat(0xffffff, { map:(()=>{ const tx = facNavy.clone(); tx.needsUpdate = true; tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.repeat.set(6,1); texs.push(tx); return tx; })() }));
+      hall.position.y = 2.5; g.add(hall);
+      const crown = mesh(new THREE.TorusGeometry(5.4, .55, 10, 40), mat(C.orange)); crown.rotation.x = Math.PI/2; crown.position.y = 5.2; g.add(crown);
+      const roof = mesh(new THREE.SphereGeometry(5.2, 28, 10, 0, Math.PI*2, 0, Math.PI/2.6), mat(C.navy600)); roof.position.y = 4.4; roof.scale.y = .5; g.add(roof);
+      [0,1,2].forEach(k=>{ const a = k*2.1; const p = mesh(new THREE.CylinderGeometry(.08,.08,4,6), mat(C.sand100)); p.position.set(Math.cos(a)*6.6, 2, Math.sin(a)*6.6); g.add(p);
+        const f = mesh(new THREE.PlaneGeometry(1.3,.8), mat(C.orange, { side:THREE.DoubleSide }), false); f.position.set(Math.cos(a)*6.6+.65, 3.5, Math.sin(a)*6.6); g.add(f); });
+      return 8;
+    },
+  };
+
+  const pickables = [];
+  LOCATIONS.forEach(loc=>{
+    const g = new THREE.Group(); g.userData.id = loc.id;
+    const [x,z] = LAYOUT[loc.id] || [0,0];
+    const top = builders[loc.icon] ? builders[loc.icon](g) : 8;
+    g.position.set(x, 0, z); g.rotation.y = Math.atan2(-x, -z); // face the plaza
+    const meshes = []; g.traverse(o=>{ if(o.isMesh){ o.userData.id = loc.id; meshes.push(o); pickables.push(o); } });
+    const base = meshes.map(m=> (Array.isArray(m.material) ? m.material : [m.material]).map(mm=>({ mm, color:mm.color.clone(), em:mm.emissive.clone(), op:mm.opacity, tr:mm.transparent })));
+    // give each building its own material copies so lock/hover tints don't leak between buildings
+    meshes.forEach((m,i)=>{ m.material = Array.isArray(m.material) ? m.material.map(mm=>{ const c = mm.clone(); mats.push(c); return c; }) : (()=>{ const c = m.material.clone(); mats.push(c); return c; })(); });
+    const dir = new THREE.Vector3(-x, 0, -z).normalize();
+    const door = new THREE.Vector3(x, 0, z).add(dir.clone().multiplyScalar(loc.icon==="arena" ? 7.6 : 6.8));
+    B[loc.id] = { group:g, meshes, top, door, locked:false, base };
+    scene.add(g);
+  });
+
+  const ring = mesh(new THREE.RingGeometry(7.4, 8.2, 48), mat(C.orange, { emissive:C.orange, emissiveIntensity:.6, transparent:true, opacity:.9 }), false, false);
+  ring.rotation.x = -Math.PI/2; ring.position.y = .08; ring.visible = false; scene.add(ring);
+
+  /* ---- people: the player avatar plus a few colleagues; cars on the ring road ---- */
+  function person(shirt, scale){
+    const p = new THREE.Group();
+    const legs = mesh(new THREE.CylinderGeometry(.22,.26,.9,8), mat(C.navy800)); legs.position.y = .45;
+    const body = mesh(new THREE.CylinderGeometry(.32,.3,1,10), mat(shirt)); body.position.y = 1.4;
+    const head = mesh(new THREE.SphereGeometry(.3, 12, 10), mat(0xe2b98f)); head.position.y = 2.15;
+    const hair = mesh(new THREE.SphereGeometry(.31, 12, 8, 0, Math.PI*2, 0, Math.PI/2), mat(0x2b2220)); hair.position.y = 2.2;
+    p.add(legs, body, head, hair); p.scale.setScalar(scale||1); return p;
+  }
+  const avatar = person(C.orange, 1.25);
+  const halo = mesh(new THREE.RingGeometry(.55, .8, 24), mat(C.orange, { emissive:C.orange, emissiveIntensity:.7 }), false, false);
+  halo.rotation.x = -Math.PI/2; halo.position.y = .06; avatar.add(halo);
+  avatar.position.set(0, 0, 4.5); scene.add(avatar);
+
+  const npcs = [];
+  const npcShirts = [0xffffff, 0x9fb3d1, 0xf0c27b, 0xffffff, 0xc9d6c2, 0x324670];
+  npcShirts.forEach((col, i)=>{
+    const n = person(col, 1); const ids = Object.keys(LAYOUT);
+    n.userData = { from:new THREE.Vector3(), to:null, tt:0, dur:1, wait:Math.random()*3, ids, k:i };
+    const a = i/npcShirts.length*Math.PI*2; n.position.set(Math.cos(a)*6, 0, Math.sin(a)*6); scene.add(n); npcs.push(n);
+  });
+  const cars = [];
+  [C.orange, 0xffffff, C.navy600, 0x9fb3d1].forEach((col,i)=>{
+    const car = new THREE.Group();
+    const bod = mesh(new THREE.BoxGeometry(2.2,.8,1.1), mat(col)); bod.position.y = .6;
+    const cab = mesh(new THREE.BoxGeometry(1.2,.6,1), mat(0xdfe8f2, { roughness:.3 })); cab.position.set(-.1, 1.25, 0);
+    car.add(bod, cab); car.userData = { a: i*Math.PI/2, r: i%2 ? 28.6 : 26.9, s: i%2 ? -.09 : .11 }; scene.add(car); cars.push(car);
+  });
+
+  /* ---- labels (HTML, positioned each frame) ---- */
+  const labelEls = {};
+  LOCATIONS.forEach(loc=>{
+    const b = document.createElement("button"); b.className = "w3d-label"; b.type = "button"; b.setAttribute("data-w3d", loc.id); b.tabIndex = -1;
+    b.addEventListener("click", e=>{ e.stopPropagation(); select(loc.id); });
+    labels.appendChild(b); labelEls[loc.id] = b;
+  });
+  const youEl = document.createElement("span"); youEl.className = "w3d-you"; labels.appendChild(youEl);
+
+  /* ---- camera orbit (drag / pinch / ctrl+wheel / buttons) ---- */
+  const target = new THREE.Vector3(0, 5, 0);
+  const home = { theta:.62, phi: small ? .9 : .98, radius:70 };
+  let userZoomed = false;
+  const cam = Object.assign({}, home);
+  let autoSpin = !reduce, lastInteract = 0;
+  function placeCamera(){
+    cam.phi = Math.max(.42, Math.min(1.28, cam.phi)); cam.radius = Math.max(28, Math.min(115, cam.radius));
+    camera.position.set(target.x + cam.radius*Math.sin(cam.phi)*Math.sin(cam.theta), target.y + cam.radius*Math.cos(cam.phi), target.z + cam.radius*Math.sin(cam.phi)*Math.cos(cam.theta));
+    camera.lookAt(target);
+  }
+  const touch = new Map(); let downAt = null, moved = 0, pinch0 = 0;
+  canvas.addEventListener("pointerdown", e=>{ if(e.pointerType==="mouse"){ try{ canvas.setPointerCapture(e.pointerId); }catch(_){} } touch.set(e.pointerId, {x:e.clientX, y:e.clientY}); if(touch.size===1){ downAt = { x:e.clientX, y:e.clientY, t:performance.now() }; moved = 0; } if(touch.size===2){ const [a,b] = [...touch.values()]; pinch0 = Math.hypot(a.x-b.x, a.y-b.y); } autoSpin = false; lastInteract = performance.now(); });
+  canvas.addEventListener("pointermove", e=>{
+    const p = touch.get(e.pointerId);
+    if(!p){ hover(e); return; }
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+    if(touch.size===2){ const [a,b] = [...touch.values()]; const d = Math.hypot(a.x-b.x, a.y-b.y); if(pinch0){ cam.radius *= pinch0/d; userZoomed = true; } pinch0 = d; }
+    else if(moved > 6){ cam.theta -= dx*.008; if(e.pointerType!=="touch") cam.phi -= dy*.006; }
+    lastInteract = performance.now();
+  });
+  const up = e=>{
+    const wasTap = touch.size===1 && downAt && moved < 8 && performance.now()-downAt.t < 600;
+    touch.delete(e.pointerId); if(touch.size<2) pinch0 = 0;
+    if(wasTap && e.type==="pointerup"){ const id = pick(e); if(id) select(id); }
+  };
+  canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up); canvas.addEventListener("pointerleave", e=>{ if(e.pointerType==="mouse"){ touch.delete(e.pointerId); setHover(null); } });
+  canvas.addEventListener("wheel", e=>{ if(!(e.ctrlKey||e.metaKey)) return; e.preventDefault(); cam.radius *= Math.exp(e.deltaY*.002); autoSpin = false; userZoomed = true; }, { passive:false });
+  const toolBtn = (txt, key, fn)=>{ const b = document.createElement("button"); b.type = "button"; b.className = "w3d-tool"; b.textContent = txt; b.dataset.k = key; b.addEventListener("click", ()=>{ fn(); autoSpin = false; }); tools.appendChild(b); return b; };
+  const zin = toolBtn("+", "w3d_zoom_in", ()=>{ cam.radius *= .82; userZoomed = true; });
+  const zout = toolBtn("−", "w3d_zoom_out", ()=>{ cam.radius *= 1.2; userZoomed = true; });
+  const zres = toolBtn("⟲", "w3d_reset", ()=>{ Object.assign(cam, home); userZoomed = false; });
+
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  function pick(e){
+    const r = canvas.getBoundingClientRect(); ndc.set((e.clientX-r.left)/r.width*2-1, -((e.clientY-r.top)/r.height)*2+1);
+    ray.setFromCamera(ndc, camera); const hit = ray.intersectObjects(pickables, false)[0];
+    return hit ? hit.object.userData.id : null;
+  }
+  let hovered = null;
+  function setHover(id){
+    if(hovered===id) return; hovered = id; canvas.style.cursor = id ? "pointer" : "grab";
+    Object.entries(labelEls).forEach(([k,el])=>el.classList.toggle("is-hover", k===id));
+    paint();
+  }
+  function hover(e){ if(e.pointerType==="mouse") setHover(pick(e)); }
+
+  /* ---- materials reflect lock / hover / selection ---- */
+  const grey = new THREE.Color(0xb9b4aa);
+  function paint(){
+    Object.entries(B).forEach(([id,b])=>{
+      b.meshes.forEach((m,i)=>{
+        const ms = Array.isArray(m.material) ? m.material : [m.material];
+        ms.forEach((mm,j)=>{
+          const o = b.base[i][j];
+          mm.color.copy(o.color); if(b.locked) mm.color.lerp(grey, .62);
+          mm.emissive.copy(o.em);
+          if(id===hovered && !b.locked) mm.emissive.setHex(0x3a2412);
+          mm.transparent = b.locked || o.tr; mm.opacity = b.locked ? Math.min(o.op, .78) : o.op;
+        });
+      });
+    });
+  }
+
+  /* ---- walking ---- */
+  let walk = null; // { id, from, to, t, dur, open }
+  function walkTo(id, open){
+    const b = B[id]; if(!b) return;
+    const to = b.door.clone(); const from = avatar.position.clone();
+    const dist = from.distanceTo(to);
+    if(reduce || dist < .3){ avatar.position.copy(to); faceTo(b.group.position); if(open) arrive(id); return; }
+    walk = { id, from, to, t:0, dur:Math.min(1.3, .35 + dist/26), open };
+  }
+  function faceTo(p){ avatar.rotation.y = Math.atan2(p.x-avatar.position.x, p.z-avatar.position.z); }
+  function arrive(id){
+    state.worldPanel = id; saveState(); render();
+    document.getElementById("ccBld")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block:"nearest" });
+  }
+  function select(id){
+    if(!B[id]) return;
+    if(walk && walk.id===id){ avatar.position.copy(walk.to); const w = walk; walk = null; if(w.open) arrive(id); return; }
+    if(state.worldPanel===id){ state.worldPanel = null; saveState(); render(); return; }
+    walkTo(id, true);
+  }
+
+  /* ---- sync with app state (language, locks, progress, open panel) ---- */
+  let synced = false;
+  function sync(){
+    canvas.setAttribute("aria-label", t('w3d_canvas_label'));
+    hint.textContent = t('w3d_hint');
+    [[zin,"w3d_zoom_in"],[zout,"w3d_zoom_out"],[zres,"w3d_reset"]].forEach(([b,k])=>{ b.title = t(k); b.setAttribute("aria-label", t(k)); });
+    youEl.textContent = t('w3d_you');
+    LOCATIONS.forEach(loc=>{
+      const locked = state.unlockedLevel < loc.unlockLevel; B[loc.id].locked = locked;
+      const it = buildingItems(loc.id);
+      const el = labelEls[loc.id];
+      el.innerHTML = `<strong>${locked?'🔒 ':''}${t(loc.nameKey)}</strong><em>${locked ? (t('locked')+' '+loc.unlockLevel) : (t('available')+' · '+it.done+'/'+it.total)}</em>`;
+      el.classList.toggle("is-locked", locked); el.classList.toggle("is-active", state.worldPanel===loc.id);
+      el.setAttribute("aria-label", t(loc.nameKey));
+    });
+    paint();
+    const open = state.worldPanel && B[state.worldPanel];
+    ring.visible = !!open;
+    if(open){
+      ring.position.x = B[state.worldPanel].group.position.x; ring.position.z = B[state.worldPanel].group.position.z;
+      ring.scale.setScalar(state.worldPanel==="arena" ? 1.1 : 1);
+      const atDoor = avatar.position.distanceTo(B[state.worldPanel].door) < .5;
+      if(!synced){ avatar.position.copy(B[state.worldPanel].door); faceTo(B[state.worldPanel].group.position); }
+      else if(!atDoor && !(walk && walk.id===state.worldPanel)) walkTo(state.worldPanel, false); // opened from the list below
+    }
+    synced = true;
+  }
+
+  /* ---- loop ---- */
+  let raf = 0, running = false, visible = true, last = performance.now(), clock = 0, frames = 0;
+  const io = "IntersectionObserver" in window ? new IntersectionObserver(es=>{ visible = es[0].isIntersecting; }) : null;
+  if(io) io.observe(wrap);
+  const ro = "ResizeObserver" in window ? new ResizeObserver(resize) : null;
+  if(ro) ro.observe(wrap);
+  function resize(){
+    const w = wrap.clientWidth || 600, h = wrap.clientHeight || 400;
+    renderer.setSize(w, h, false); camera.aspect = w/h; camera.updateProjectionMatrix();
+    // narrow (portrait) screens need the camera further back to keep the whole campus in frame
+    home.radius = Math.min(110, 70 * (camera.aspect < 1.5 ? Math.pow(1.5/camera.aspect, .6) : 1));
+    if(!userZoomed) cam.radius = home.radius;
+  }
+  const v = new THREE.Vector3();
+  function project(p){ v.copy(p).project(camera); return { x:(v.x*.5+.5)*wrap.clientWidth, y:(-v.y*.5+.5)*wrap.clientHeight, behind: v.z > 1 }; }
+  function frame(now){
+    if(!running) return;
+    raf = requestAnimationFrame(frame);
+    if(!wrap.isConnected){ pause(); return; }
+    if(document.hidden || !visible){ last = now; return; }
+    const dt = Math.min(.05, (now-last)/1000); last = now; clock += dt; frames++;
+    if(autoSpin && now - lastInteract > 4000) cam.theta += dt*.035;
+    placeCamera();
+    if(!reduce){
+      Object.values(B).forEach(b=>{ if(b.group.userData.spin) b.group.userData.spin.rotation.y += dt*.8; if(b.group.userData.beacon) b.group.userData.beacon.material.emissiveIntensity = .5 + .5*Math.sin(clock*3); });
+      if(ring.visible) ring.material.opacity = .55 + .35*Math.sin(clock*4);
+      cars.forEach(c=>{ const u = c.userData; u.a += u.s*dt; c.position.set(Math.cos(u.a)*u.r, 0, Math.sin(u.a)*u.r); c.rotation.y = -u.a - Math.PI/2; });
+      npcs.forEach(n=>{
+        const u = n.userData;
+        if(!u.to){ u.wait -= dt; if(u.wait<=0){ const id = u.ids[(u.k + Math.floor(clock*7)) % u.ids.length]; const d = B[id].door; u.from.copy(n.position); u.to = new THREE.Vector3(d.x*(.35+.5*Math.random()), 0, d.z*(.35+.5*Math.random())); u.tt = 0; u.dur = n.position.distanceTo(u.to)/1.6 + .2; n.rotation.y = Math.atan2(u.to.x-n.position.x, u.to.z-n.position.z); } }
+        else { u.tt += dt; const k = Math.min(1, u.tt/u.dur); n.position.lerpVectors(u.from, u.to, k); n.position.y = Math.abs(Math.sin(u.tt*9))*.08; if(k>=1){ u.to = null; u.wait = 1 + Math.random()*4; u.k++; } }
+      });
+    }
+    if(walk){
+      walk.t += dt; const k = Math.min(1, walk.t/walk.dur); const e = k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2;
+      avatar.position.lerpVectors(walk.from, walk.to, e); avatar.position.y = Math.abs(Math.sin(walk.t*12))*.12;
+      avatar.rotation.y = Math.atan2(walk.to.x-walk.from.x, walk.to.z-walk.from.z);
+      if(k>=1){ avatar.position.y = 0; faceTo(B[walk.id].group.position); const w = walk; walk = null; if(w.open) arrive(w.id); }
+    }
+    renderer.render(scene, camera);
+    Object.entries(B).forEach(([id,b])=>{
+      const p = project(new THREE.Vector3(b.group.position.x, b.top + 1.2, b.group.position.z));
+      const el = labelEls[id]; el.style.transform = `translate(-50%,-100%) translate(${p.x}px,${Math.max(el.offsetHeight + 6, p.y)}px)`; el.style.visibility = p.behind ? "hidden" : "visible";
+    });
+    const ap = project(new THREE.Vector3(avatar.position.x, 3.1, avatar.position.z));
+    youEl.style.transform = `translate(-50%,-100%) translate(${ap.x}px,${ap.y}px)`;
+  }
+  function resume(){ if(running) return; running = true; resize(); last = performance.now(); raf = requestAnimationFrame(frame); }
+  function pause(){ running = false; cancelAnimationFrame(raf); }
+  function dispose(){ pause(); io && io.disconnect(); ro && ro.disconnect(); geos.forEach(g=>g.dispose()); mats.forEach(m=>m.dispose()); texs.forEach(x=>x.dispose()); renderer.dispose(); }
+
+  cc3d.wrap = wrap;
+  placeCamera();
+  return {
+    sync, resume, pause, dispose, select,
+    get frames(){ return frames; }, get walking(){ return !!walk; },
+    screenPos(id){ const b = B[id]; if(!b) return null; placeCamera(); camera.updateMatrixWorld(); const r = canvas.getBoundingClientRect(); const p = project(new THREE.Vector3(b.group.position.x, b.top*.45, b.group.position.z)); return { x:r.left+p.x, y:r.top+p.y }; },
+    freeze(){ autoSpin = false; },
+  };
 }
 
 render();
@@ -5146,6 +5631,46 @@ render();
   .welcome-actions .btn{width:100%}
   .iso-grid{grid-template-columns:repeat(2,1fr)}
   .brief-stats{gap:16px;flex-wrap:wrap}
+}
+/* ===== V4.0 — 3D Career World ===== */
+.w3d-bar{display:inline-flex;gap:4px;padding:4px;background:#fff;border:1px solid var(--line);border-radius:999px;margin-bottom:12px;box-shadow:var(--shadow-sm)}
+.w3d-seg{border:none;background:none;padding:7px 14px;border-radius:999px;font-weight:600;font-size:.88rem;color:var(--ink-soft)}
+.w3d-seg.on{background:var(--navy-800);color:#fff}
+.w3d-seg:focus-visible{outline:2px solid var(--orange-500);outline-offset:2px}
+.w3d-fail{margin:0 0 12px;padding:10px 14px;border-radius:12px;background:#fff6ec;border:1px solid rgba(217,122,63,.35);color:var(--ink);font-size:.9rem}
+.w3d-stage{position:relative;height:clamp(360px,62vh,600px);border-radius:20px;overflow:hidden;border:1px solid var(--line);background:linear-gradient(180deg,#f3ead9,#e9dcc2);box-shadow:var(--shadow-md)}
+.w3d-msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-soft);font-weight:600}
+.w3d-wrap{position:absolute;inset:0}
+.w3d-canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:pan-y;outline:none}
+.w3d-canvas:active{cursor:grabbing}
+.w3d-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.w3d-label{position:absolute;left:0;top:0;pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.7);background:rgba(255,255,255,.88);backdrop-filter:blur(6px);box-shadow:var(--shadow-sm);color:var(--ink);white-space:nowrap;transition:background .15s ease,box-shadow .15s ease}
+.w3d-label strong{font-family:var(--font-display);font-size:.84rem}
+.w3d-label em{font-style:normal;font-size:.72rem;color:var(--ink-soft)}
+.w3d-label.is-hover,.w3d-label:hover{background:#fff;box-shadow:var(--shadow-md)}
+.w3d-label.is-active{background:var(--navy-800);border-color:var(--navy-800);color:#fff}
+.w3d-label.is-active em{color:var(--sand-200)}
+.w3d-label.is-locked{opacity:.75}
+.w3d-you{position:absolute;left:0;top:0;padding:2px 8px;border-radius:999px;background:var(--orange-500);color:#fff;font-size:.7rem;font-weight:700;box-shadow:var(--shadow-sm)}
+.w3d-tools{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:6px}
+.w3d-tool{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.92);font-size:1.15rem;font-weight:700;color:var(--navy-800);box-shadow:var(--shadow-sm)}
+.w3d-tool:focus-visible{outline:2px solid var(--orange-500);outline-offset:2px}
+.w3d-hint{position:absolute;left:10px;bottom:10px;max-width:calc(100% - 20px);padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.82);font-size:.76rem;color:var(--ink-soft);pointer-events:none}
+.w3d-quick-title{margin:18px 0 8px;font-size:1rem;color:var(--ink-soft)}
+.iso-stage.is-compact{min-height:0;padding:12px;background:#fff}
+.iso-stage.is-compact .iso-ground{display:none}
+.iso-stage.is-compact .iso-grid{max-width:none;gap:10px;align-items:stretch}
+.iso-stage.is-compact .iso-tile{flex-direction:row;justify-content:flex-start;text-align:left;border:1px solid var(--line);background:var(--sand-50);padding:8px 10px}
+.iso-stage.is-compact .iso-building{width:38px;height:44px;flex:none}
+.iso-stage.is-compact .iso-shadow{display:none}
+.iso-stage.is-compact .iso-label{position:static;transform:none;align-items:flex-start;text-align:left}
+.iso-stage.is-compact .iso-tile:hover,.iso-stage.is-compact .iso-tile.is-active{transform:none;border-color:var(--orange-500)}
+@media (max-width:520px){
+  .w3d-stage{height:400px;border-radius:16px}
+  .w3d-label{padding:4px 7px}
+  .w3d-label strong{font-size:.74rem}
+  .w3d-label em{display:none}
+  .w3d-hint{font-size:.7rem}
 }
 </style>
 </body>
